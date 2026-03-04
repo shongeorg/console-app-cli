@@ -1,0 +1,22 @@
+{
+  "name": "console-app",
+  "version": "1.0.0",
+  "description": "console app with db sqlite prisma",
+  "main": "index.js",
+  "type": "module",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "start": "node index.js",
+    "dev": "node --watch index.js",
+    "seeds": "node ./prisma/seeds.js"
+  },
+  "author": "kit",
+  "license": "ISC",
+  "devDependencies": {
+    "@faker-js/faker": "^9.5.1",
+    "prisma": "^6.4.1"
+  },
+  "dependencies": {
+    "@prisma/client": "^6.4.1"
+  }
+}
