@@ -1,0 +1,31 @@
+import { BaseCommand } from './BaseCommand.js';
+import { disconnectPrisma } from '../lib/prisma.js';
+
+/**
+ * @fileoverview ExitCommand - Exit the application
+ * @module commands/ExitCommand
+ */
+
+export class ExitCommand extends BaseCommand {
+  static get name() {
+    return 'exit';
+  }
+
+  static get description() {
+    return 'Exit the application';
+  }
+
+  static get usage() {
+    return 'exit';
+  }
+
+  static get aliases() {
+    return ['quit', 'q'];
+  }
+
+  async execute() {
+    this.success('Bye!');
+    await disconnectPrisma();
+    process.exit(0);
+  }
+}
