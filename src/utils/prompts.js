@@ -1,4 +1,5 @@
-import readline, { emitKeypressEvents } from 'node:readline';
+import { emitKeypressEvents } from 'node:readline';
+import { getInputController } from '../lib/input.js';
 
 /**
  * @fileoverview Interactive prompts (like inquirer)
@@ -19,14 +20,17 @@ const ANSI = {
 };
 
 /**
- * Create readline interface
- * @returns {readline.Interface}
+ * Resolve the input controller used by a prompt. Commands use the shared CLI
+ * controller; tests can inject an isolated one through `options.io`.
+ * @param {Object} [options] - Prompt options
+ * @returns {Object} Input controller
  */
-function createRL() {
-  return readline.createInterface({
-    input: process.stdin,
-    output: process.stdout,
-  });
+function resolveController(options = {}) {
+  const controller = options.io || getInputController();
+  if (!controller) {
+    throw new Error('Interactive input is not initialized');
+  }
+  return controller;
 }
 
 /**
@@ -39,32 +43,26 @@ function createRL() {
  * @returns {Promise<string>}
  */
 export async function prompt(message, options = {}) {
-  const rl = createRL();
-  const { 
-    default: defaultValue, 
-    validate, 
-    errorMsg = 'Invalid input' 
+  const io = resolveController(options);
+  const {
+    default: defaultValue,
+    validate,
+    errorMsg = 'Invalid input',
   } = options;
 
   const promptText = defaultValue !== undefined
     ? `${message} ${ANSI.dim}[${defaultValue}]${ANSI.reset}: `
     : `${message}: `;
 
-  return new Promise((resolve) => {
-    rl.question(promptText, (answer) => {
-      rl.close();
-      
-      let result = answer || defaultValue || '';
-      
-      if (validate && result && !validate.test(result)) {
-        console.log(`${ANSI.yellow}⚠ ${errorMsg}${ANSI.reset}`);
-        resolve(prompt(message, options)); // Retry
-        return;
-      }
-      
-      resolve(result);
-    });
-  });
+  const answer = await io.question(promptText);
+  const result = answer || defaultValue || '';
+
+  if (validate && result && !validate.test(result)) {
+    console.log(`${ANSI.yellow}⚠ ${errorMsg}${ANSI.reset}`);
+    return prompt(message, options); // Retry
+  }
+
+  return result;
 }
 
 /**
@@ -154,10 +152,27 @@ export function readPassword({ message = 'Password', input = process.stdin, outp
 /**
  * Prompt for password (hidden input)
  * @param {string} message - Prompt message
+ * @param {Object} [options] - Prompt options
+ * @param {Object} [options.io] - Shared input controller to suspend/resume
+ * @param {NodeJS.ReadableStream} [options.input] - Input stream
+ * @param {NodeJS.WritableStream} [options.output] - Output stream
  * @returns {Promise<string>}
  */
-export function password(message) {
-  return readPassword({ message });
+export async function password(message, options = {}) {
+  const io = options.io || getInputController();
+
+  // The main REPL must not consume keystrokes while a hidden password is read.
+  io?.suspend?.();
+
+  try {
+    return await readPassword({
+      message,
+      input: options.input || process.stdin,
+      output: options.output || process.stdout,
+    });
+  } finally {
+    io?.resume?.();
+  }
 }
 
 /**
@@ -166,28 +181,19 @@ export function password(message) {
  * @param {boolean} [defaultYes] - Default to yes
  * @returns {Promise<boolean>}
  */
-export async function confirm(message, defaultYes = false) {
-  const rl = createRL();
+export async function confirm(message, defaultYes = false, options = {}) {
+  const io = resolveController(options);
   const defaultText = defaultYes ? 'Y/n' : 'y/N';
-  
-  return new Promise((resolve) => {
-    rl.question(`${message} ${ANSI.dim}[${defaultText}]${ANSI.reset}: `, (answer) => {
-      rl.close();
-      
-      const normalized = answer.toLowerCase().trim();
-      
-      if (!normalized) {
-        resolve(defaultYes);
-      } else if (['y', 'yes'].includes(normalized)) {
-        resolve(true);
-      } else if (['n', 'no'].includes(normalized)) {
-        resolve(false);
-      } else {
-        console.log(`${ANSI.yellow}⚠ Please answer y or n${ANSI.reset}`);
-        resolve(confirm(message, defaultYes)); // Retry
-      }
-    });
-  });
+
+  const answer = await io.question(`${message} ${ANSI.dim}[${defaultText}]${ANSI.reset}: `);
+  const normalized = answer.toLowerCase().trim();
+
+  if (!normalized) return defaultYes;
+  if (['y', 'yes'].includes(normalized)) return true;
+  if (['n', 'no'].includes(normalized)) return false;
+
+  console.log(`${ANSI.yellow}⚠ Please answer y or n${ANSI.reset}`);
+  return confirm(message, defaultYes, options); // Retry
 }
 
 /**
@@ -197,9 +203,9 @@ export async function confirm(message, defaultYes = false) {
  * @param {number} [defaultIndex] - Default choice index
  * @returns {Promise<string>} Selected choice
  */
-export async function select(message, choices, defaultIndex) {
-  const rl = createRL();
-  
+export async function select(message, choices, defaultIndex, options = {}) {
+  const io = resolveController(options);
+
   console.log(`${ANSI.bold}${message}${ANSI.reset}`);
   choices.forEach((choice, i) => {
     const isDefault = i === defaultIndex;
@@ -207,26 +213,18 @@ export async function select(message, choices, defaultIndex) {
     const defaultText = isDefault ? ` ${ANSI.dim}(default)${ANSI.reset}` : '';
     console.log(`  ${marker} ${i + 1}) ${choice}${defaultText}`);
   });
-  
-  return new Promise((resolve) => {
-    rl.question(`${ANSI.cyan}Enter number (1-${choices.length})${ANSI.reset}: `, (answer) => {
-      rl.close();
-      
-      const num = parseInt(answer, 10);
-      
-      if (isNaN(num) || num < 1 || num > choices.length) {
-        if (defaultIndex !== undefined) {
-          resolve(choices[defaultIndex]);
-          return;
-        }
-        console.log(`${ANSI.yellow}⚠ Please enter a number between 1 and ${choices.length}${ANSI.reset}`);
-        resolve(select(message, choices, defaultIndex)); // Retry
-        return;
-      }
-      
-      resolve(choices[num - 1]);
-    });
-  });
+
+  const answer = await io.question(`${ANSI.cyan}Enter number (1-${choices.length})${ANSI.reset}: `);
+  const num = parseInt(answer, 10);
+
+  if (isNaN(num) || num < 1 || num > choices.length) {
+    if (defaultIndex !== undefined) return choices[defaultIndex];
+
+    console.log(`${ANSI.yellow}⚠ Please enter a number between 1 and ${choices.length}${ANSI.reset}`);
+    return select(message, choices, defaultIndex, options); // Retry
+  }
+
+  return choices[num - 1];
 }
 
 /**
@@ -235,32 +233,25 @@ export async function select(message, choices, defaultIndex) {
  * @param {string[]} choices - Array of choices
  * @returns {Promise<string[]>} Selected choices
  */
-export async function multiSelect(message, choices) {
-  const rl = createRL();
-  
+export async function multiSelect(message, choices, options = {}) {
+  const io = resolveController(options);
+
   console.log(`${ANSI.bold}${message}${ANSI.reset}`);
   console.log(`${ANSI.dim}(Separate multiple choices with commas, e.g., 1,3,5)${ANSI.reset}`);
   choices.forEach((choice, i) => {
     console.log(`  ${i + 1}) ${choice}`);
   });
-  
-  return new Promise((resolve) => {
-    rl.question(`${ANSI.cyan}Enter numbers${ANSI.reset}: `, (answer) => {
-      rl.close();
-      
-      const indices = answer
-        .split(',')
-        .map(s => parseInt(s.trim(), 10))
-        .filter(n => !isNaN(n) && n >= 1 && n <= choices.length);
-      
-      if (indices.length === 0) {
-        console.log(`${ANSI.yellow}⚠ Please enter at least one valid number${ANSI.reset}`);
-        resolve(multiSelect(message, choices)); // Retry
-        return;
-      }
-      
-      const selected = indices.map(i => choices[i - 1]);
-      resolve(selected);
-    });
-  });
+
+  const answer = await io.question(`${ANSI.cyan}Enter numbers${ANSI.reset}: `);
+  const indices = answer
+    .split(',')
+    .map(s => parseInt(s.trim(), 10))
+    .filter(n => !isNaN(n) && n >= 1 && n <= choices.length);
+
+  if (indices.length === 0) {
+    console.log(`${ANSI.yellow}⚠ Please enter at least one valid number${ANSI.reset}`);
+    return multiSelect(message, choices, options); // Retry
+  }
+
+  return indices.map(i => choices[i - 1]);
 }

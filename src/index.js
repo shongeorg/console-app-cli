@@ -4,8 +4,7 @@ import { getCommand, commands } from './commands/index.js';
 import { dd } from './utils/dd.js';
 import { saveToHistory, loadHistory } from './utils/history.js';
 import { enableSimpleCompletion } from './utils/completion.js';
-
-const readline = await import('node:readline');
+import { createInputController, setInputController } from './lib/input.js';
 
 /**
  * @fileoverview Main CLI Application Entry Point
@@ -19,10 +18,8 @@ initConfig();
 // Load command history
 const history = loadHistory();
 
-// Create readline interface
-const rl = readline.createInterface({
-  input: process.stdin,
-  output: process.stdout,
+// Single owner of stdin: prompts and the REPL share this interface.
+const io = createInputController({
   prompt: ' \x1b[36m>\x1b[0m ',
   completer: (line) => {
     const commandNames = Object.keys(commands);
@@ -32,9 +29,10 @@ const rl = readline.createInterface({
     return [hits.length ? hits : commandNames, line];
   },
 });
+setInputController(io);
 
 // Enable tab completion
-enableSimpleCompletion(rl, Object.keys(commands));
+enableSimpleCompletion(io.rl, Object.keys(commands));
 
 // Load history if available (simple version - just note it)
 if (history.length > 0) {
@@ -44,15 +42,15 @@ if (history.length > 0) {
 // Welcome message
 console.log('\n\x1b[1mWelcome to Notes CLI!\x1b[0m');
 console.log("Type 'help' for available commands\n");
-rl.prompt();
+io.prompt();
 
 // Handle line input
-rl.on('line', async (line) => {
+io.onLine(async (line) => {
   const trimmed = line.trim();
   
   // Empty line
   if (!trimmed) {
-    rl.prompt();
+    io.prompt();
     return;
   }
 
@@ -71,7 +69,7 @@ rl.on('line', async (line) => {
   if (!CommandClass) {
     dd.error(`Unknown command: ${commandName}`);
     console.log("Type 'help' for available commands.\n");
-    rl.prompt();
+    io.prompt();
     return;
   }
 
@@ -86,11 +84,11 @@ rl.on('line', async (line) => {
     dd.error(`Error: ${error.message}`);
   }
 
-  rl.prompt();
+  io.prompt();
 });
 
 // Handle close (Ctrl+C or exit)
-rl.on('close', async () => {
+io.onClose(async () => {
   console.log();
   await disconnectPrisma();
   process.exit(0);
