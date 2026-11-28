@@ -9,7 +9,14 @@
     "test:file": "node tests/run.js",
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
-    "seeds": "node ./prisma/seeds.js"
+    "seeds": "node ./prisma/seeds.js",
+    "db:up": "docker compose up -d db",
+    "db:down": "docker compose stop db",
+    "db:logs": "docker compose logs -f db",
+    "db:status": "docker compose ps db",
+    "db:test:setup": "node scripts/setup-test-db.js",
+    "prisma:generate": "prisma generate",
+    "db:migrate": "prisma migrate deploy"
   },
   "author": "kit",
   "license": "ISC",

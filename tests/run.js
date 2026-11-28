@@ -2,6 +2,7 @@ import { test, run } from 'node:test';
 import assert from 'node:assert';
 import { glob } from 'node:fs/promises';
 import { basename } from 'node:path';
+import { loadEnv } from '../src/lib/config.js';
 
 /**
  * Simple test runner using node:test
@@ -16,6 +17,37 @@ const ANSI = {
   blue: '\x1b[34m',
   bold: '\x1b[1m',
 };
+
+/**
+ * Use the dedicated test database when one is configured. The URL is validated
+ * first so a test run can never target an unknown or production database.
+ */
+function configureTestDatabase() {
+  const env = { ...loadEnv(), ...process.env };
+  const testUrl = env.TEST_DATABASE_URL;
+
+  if (!testUrl) return;
+
+  let parsed;
+  try {
+    parsed = new URL(testUrl);
+  } catch {
+    throw new Error('TEST_DATABASE_URL is malformed.');
+  }
+
+  if (!['localhost', '127.0.0.1', '::1'].includes(parsed.hostname)) {
+    throw new Error('TEST_DATABASE_URL must point to a local database.');
+  }
+
+  const dbName = decodeURIComponent(parsed.pathname.replace(/^\//, ''));
+  if (!dbName.toLowerCase().includes('test')) {
+    throw new Error('TEST_DATABASE_URL must use a dedicated test database name.');
+  }
+
+  process.env.DATABASE_URL = testUrl;
+}
+
+configureTestDatabase();
 
 console.log(`${ANSI.bold}${ANSI.blue}Running tests...${ANSI.reset}\n`);
 
