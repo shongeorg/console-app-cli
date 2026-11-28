@@ -2,7 +2,7 @@ import { test, run } from 'node:test';
 import assert from 'node:assert';
 import { glob } from 'node:fs/promises';
 import { basename } from 'node:path';
-import { loadEnv } from '../src/lib/config.js';
+import { loadEnv, validateDatabaseUrl } from '../src/lib/config.js';
 
 /**
  * Simple test runner using node:test
@@ -30,9 +30,9 @@ function configureTestDatabase() {
 
   let parsed;
   try {
-    parsed = new URL(testUrl);
-  } catch {
-    throw new Error('TEST_DATABASE_URL is malformed.');
+    parsed = validateDatabaseUrl(testUrl);
+  } catch (error) {
+    throw new Error(error.message.replace(/^DATABASE_URL/, 'TEST_DATABASE_URL'));
   }
 
   if (!['localhost', '127.0.0.1', '::1'].includes(parsed.hostname)) {

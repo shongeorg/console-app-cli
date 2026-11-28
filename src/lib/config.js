@@ -89,6 +89,38 @@ export function validateEnv(required = [], env = process.env) {
 }
 
 /**
+ * Validate the database URL against the provider in prisma/schema.prisma.
+ * The value itself is never included in error messages.
+ * @param {*} value - DATABASE_URL value
+ * @returns {URL} Parsed URL
+ * @throws {Error} If missing, malformed or using another provider
+ */
+export function validateDatabaseUrl(value) {
+  if (typeof value !== 'string' || value.trim() === '') {
+    throw new Error('DATABASE_URL is not set. Add a PostgreSQL connection string to .env.');
+  }
+
+  let parsed;
+  try {
+    parsed = new URL(value);
+  } catch {
+    throw new Error('DATABASE_URL is malformed. Expected a postgresql:// connection string.');
+  }
+
+  if (parsed.protocol !== 'postgresql:' && parsed.protocol !== 'postgres:') {
+    throw new Error(
+      'DATABASE_URL must use the postgresql provider configured in prisma/schema.prisma.',
+    );
+  }
+
+  if (!parsed.hostname || !parsed.pathname || parsed.pathname === '/') {
+    throw new Error('DATABASE_URL is malformed: host and database name are required.');
+  }
+
+  return parsed;
+}
+
+/**
  * Get environment variable with fallback
  * @param {string} key - Variable name
  * @param {string} [fallback] - Fallback value
@@ -124,8 +156,9 @@ export function initConfig() {
   // Merge with process.env
   Object.assign(process.env, env);
   
-  // Validate required variables
+  // Validate required variables and the connection string format
   validateEnv(['DATABASE_URL']);
+  validateDatabaseUrl(process.env.DATABASE_URL);
   
   return {
     databaseUrl: process.env.DATABASE_URL,

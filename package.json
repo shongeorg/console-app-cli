@@ -1,7 +1,7 @@
 {
   "name": "console-app",
   "version": "1.0.0",
-  "description": "console app with db sqlite prisma",
+  "description": "console app with PostgreSQL and Prisma",
   "main": "index.js",
   "type": "module",
   "scripts": {

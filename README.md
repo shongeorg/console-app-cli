@@ -26,6 +26,11 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 Обидва URL-и мають вказувати на `localhost`. Тестовий runner відхилить будь-який
 `TEST_DATABASE_URL`, що не є локальним або не містить `test` в імені бази.
 
+Провайдер бази визначений у `prisma/schema.prisma` як `postgresql`, тому
+`DATABASE_URL` має починатися з `postgresql://` або `postgres://`. Порожній,
+пошкоджений або не-postgres URL викличе чітку помилку запуску; самий URL
+не друкується. SQLite у цьому проєкті не використовується.
+
 ### 3. Встановлення залежностей
 
 ```powershell

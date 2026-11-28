@@ -6,6 +6,7 @@ import {
   validateEnv, 
   getEnv, 
   getRequiredEnv,
+  validateDatabaseUrl,
   initConfig 
 } from '../../src/lib/config.js';
 
@@ -86,6 +87,48 @@ test('validateEnv', async () => {
   await test('should not throw if no required vars', () => {
     const env = {};
     assert.doesNotThrow(() => validateEnv([], env));
+  });
+});
+
+test('validateDatabaseUrl', async () => {
+  await test('accepts postgresql and postgres URLs', () => {
+    const postgres = validateDatabaseUrl('postgresql://user:pass@localhost:5432/db');
+    const alias = validateDatabaseUrl('postgres://user:pass@localhost:5432/db');
+
+    assert.strictEqual(postgres.hostname, 'localhost');
+    assert.strictEqual(alias.protocol, 'postgres:');
+  });
+
+  await test('rejects missing or empty values', () => {
+    assert.throws(() => validateDatabaseUrl(undefined), /DATABASE_URL is not set/);
+    assert.throws(() => validateDatabaseUrl('   '), /DATABASE_URL is not set/);
+  });
+
+  await test('rejects malformed values without printing credentials', () => {
+    assert.throws(
+      () => validateDatabaseUrl('postgresql://user:supersecret@'),
+      (error) => /DATABASE_URL is malformed/.test(error.message)
+        && !error.message.includes('supersecret'),
+    );
+  });
+
+  await test('rejects providers other than PostgreSQL', () => {
+    assert.throws(
+      () => validateDatabaseUrl('mysql://user:supersecret@localhost/db'),
+      (error) => /postgresql provider/.test(error.message)
+        && !error.message.includes('supersecret'),
+    );
+  });
+
+  await test('requires a host and a database name', () => {
+    assert.throws(
+      () => validateDatabaseUrl('postgresql:///db'),
+      /host and database name are required/,
+    );
+    assert.throws(
+      () => validateDatabaseUrl('postgresql://localhost'),
+      /host and database name are required/,
+    );
   });
 });
 
