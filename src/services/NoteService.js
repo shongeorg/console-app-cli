@@ -171,18 +171,21 @@ export const NoteService = {
    */
   async getStats() {
     const prisma = getPrisma();
-    const allNotes = await prisma.note.findMany({
-      select: { archived: true, categoryId: true },
-    });
 
-    const total = allNotes.length;
-    const archived = allNotes.filter(n => n.archived).length;
+    // Count on the server instead of loading note rows just to tally them.
+    const [total, archived, grouped] = await Promise.all([
+      prisma.note.count(),
+      prisma.note.count({ where: { archived: true } }),
+      prisma.note.groupBy({
+        by: ['categoryId'],
+        _count: { _all: true },
+      }),
+    ]);
+
     const active = total - archived;
-
-    // Count by category
     const byCategory = {};
-    for (const note of allNotes) {
-      byCategory[note.categoryId] = (byCategory[note.categoryId] || 0) + 1;
+    for (const group of grouped) {
+      byCategory[group.categoryId] = group._count._all;
     }
 
     return { total, archived, active, byCategory };

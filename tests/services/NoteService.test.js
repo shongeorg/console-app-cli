@@ -227,7 +227,7 @@ test('NoteService', async () => {
     assert.ok(stats.archived >= 1);
     assert.ok(stats.active >= 1);
     assert.strictEqual(stats.total, stats.archived + stats.active);
-    assert.ok(stats.byCategory, 'Should have byCategory');
+    assert.strictEqual(stats.byCategory[category.id], 2, 'Both notes count in their category');
 
     // Cleanup
     await NoteService.delete(note1.id);
