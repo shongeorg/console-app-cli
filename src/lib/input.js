@@ -35,6 +35,7 @@ export function createInputController({
   let waiter = null;
   let lineHandler = null;
   let suspended = false;
+  let closed = false;
 
   rl.on('line', (line) => {
     if (suspended) return;
@@ -50,6 +51,7 @@ export function createInputController({
   });
 
   rl.on('close', () => {
+    closed = true;
     waiter?.reject(new Error('Input closed'));
     waiter = null;
     lineHandler = null;
@@ -60,6 +62,10 @@ export function createInputController({
 
     /** Ask a question. Only one prompt may be active at a time. */
     question(text) {
+      if (closed) {
+        return Promise.reject(new Error('Input closed'));
+      }
+
       if (waiter) {
         return Promise.reject(new Error('Another prompt is already active'));
       }
@@ -95,6 +101,7 @@ export function createInputController({
 
     /** Resume dispatching lines and redraw the main prompt. */
     resume() {
+      if (closed) return;
       suspended = false;
       rl.resume();
       rl.prompt();
@@ -102,12 +109,14 @@ export function createInputController({
 
     /** Redraw the main prompt when no prompt owns the input. */
     prompt() {
-      if (!suspended) rl.prompt();
+      if (!closed && !suspended) rl.prompt();
     },
 
     close() {
-      rl.close();
+      if (!closed) rl.close();
     },
+
+    isClosed: () => closed,
   };
 
   return controller;

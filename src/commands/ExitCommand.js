@@ -1,5 +1,5 @@
 import { BaseCommand } from './BaseCommand.js';
-import { disconnectPrisma } from '../lib/prisma.js';
+import { getInputController } from '../lib/input.js';
 
 /**
  * @fileoverview ExitCommand - Exit the application
@@ -27,7 +27,7 @@ export class ExitCommand extends BaseCommand {
     if (!this.ensureNoArguments(args, ExitCommand.usage)) return;
 
     this.success('Bye!');
-    await disconnectPrisma();
-    process.exit(0);
+    // The entry point owns shutdown; closing input triggers its single path.
+    getInputController()?.close();
   }
 }

@@ -1,5 +1,5 @@
 import { initConfig } from './lib/config.js';
-import { connectPrisma, disconnectPrisma } from './lib/prisma.js';
+import { createShutdownController } from './lib/shutdown.js';
 import { getCommand, commands } from './commands/index.js';
 import { dd } from './utils/dd.js';
 import { saveToHistory, loadHistory } from './utils/history.js';
@@ -31,6 +31,11 @@ const io = createInputController({
   },
 });
 setInputController(io);
+
+// All shutdown paths converge here: close input, disconnect once, then exit.
+const lifecycle = createShutdownController({
+  closeInput: () => io.close(),
+});
 
 // Enable tab completion
 enableSimpleCompletion(io.rl, Object.keys(commands));
@@ -89,16 +94,30 @@ io.onLine(async (line) => {
   io.prompt();
 });
 
-// Handle close (Ctrl+C or exit)
-io.onClose(async () => {
+function handleSigint() {
+  if (lifecycle.isShuttingDown()) return;
+  console.log('\n');
+  void lifecycle.shutdown({ code: 130, reason: 'SIGINT' });
+}
+
+function handleFatal(reason, error) {
+  if (lifecycle.isShuttingDown()) return;
+  void lifecycle.shutdown({ code: 1, reason, error });
+}
+
+// Normal EOF / `exit`: one shutdown path, no direct process.exit in commands.
+io.onClose(() => {
+  if (lifecycle.isShuttingDown()) return;
   console.log();
-  await disconnectPrisma();
-  process.exit(0);
+  void lifecycle.shutdown({ reason: 'close' });
 });
 
-// Handle SIGINT (Ctrl+C)
-process.on('SIGINT', async () => {
-  console.log('\n');
-  await disconnectPrisma();
-  process.exit(0);
+// readline sees Ctrl+C first in a TTY; the process handler covers other cases.
+io.rl.on('SIGINT', handleSigint);
+process.on('SIGINT', handleSigint);
+process.on('SIGTERM', () => {
+  if (lifecycle.isShuttingDown()) return;
+  void lifecycle.shutdown({ code: 143, reason: 'SIGTERM' });
 });
+process.on('uncaughtException', (error) => handleFatal('uncaughtException', error));
+process.on('unhandledRejection', (error) => handleFatal('unhandledRejection', error));

@@ -110,4 +110,16 @@ test('shared input controller', async () => {
     await assert.rejects(result, /interrupted/);
     assert.deepStrictEqual(calls, ['suspend', 'resume']);
   });
+
+  await test('close is idempotent and blocks later prompts', async () => {
+    const { io, output } = createIO();
+
+    io.close();
+    io.close();
+    io.prompt();
+
+    assert.strictEqual(io.isClosed(), true);
+    assert.strictEqual(output.read()?.toString() ?? '', '');
+    await assert.rejects(io.question('Again'), /Input closed/);
+  });
 });

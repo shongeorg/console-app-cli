@@ -9,6 +9,9 @@ import { PrismaClient } from "@prisma/client";
 /** @type {PrismaClient|null} */
 let prismaInstance = null;
 
+/** @type {Promise<void>|null} */
+let disconnectPromise = null;
+
 /**
  * Get or create PrismaClient instance
  * @returns {PrismaClient} Singleton PrismaClient instance
@@ -26,11 +29,21 @@ export function getPrisma() {
  * Gracefully shutdown Prisma connection
  * @returns {Promise<void>}
  */
-export async function disconnectPrisma() {
-  if (prismaInstance) {
-    await prismaInstance.$disconnect();
-    prismaInstance = null;
-  }
+export function disconnectPrisma() {
+  if (disconnectPromise) return disconnectPromise;
+  if (!prismaInstance) return Promise.resolve();
+
+  const instance = prismaInstance;
+  disconnectPromise = (async () => {
+    try {
+      await instance.$disconnect();
+    } finally {
+      if (prismaInstance === instance) prismaInstance = null;
+      disconnectPromise = null;
+    }
+  })();
+
+  return disconnectPromise;
 }
 
 /**
@@ -41,16 +54,3 @@ export async function connectPrisma() {
   const prisma = getPrisma();
   await prisma.$connect();
 }
-
-/**
- * List of process events that trigger cleanup
- * @type {string[]}
- */
-const cleanupHandlers = ['exit', 'SIGINT', 'SIGTERM', 'uncaughtException'];
-
-// Handle process exit events for cleanup
-cleanupHandlers.forEach((event) => {
-  process.on(event, async () => {
-    await disconnectPrisma();
-  });
-});

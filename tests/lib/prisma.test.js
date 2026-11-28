@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert';
+import { spawnSync } from 'node:child_process';
 import { getPrisma, disconnectPrisma, connectPrisma } from '../../src/lib/prisma.js';
 
 test('Prisma singleton', async () => {
@@ -28,5 +29,48 @@ test('Prisma singleton', async () => {
     await connectPrisma();
     assert.ok(prisma, 'should be able to reconnect');
     await disconnectPrisma();
+  });
+
+  await test('concurrent disconnects share one operation', async () => {
+    const prisma = getPrisma();
+    const originalDisconnect = prisma.$disconnect;
+    let calls = 0;
+
+    prisma.$disconnect = async () => {
+      calls += 1;
+      await new Promise((resolve) => setImmediate(resolve));
+    };
+
+    try {
+      await Promise.all([disconnectPrisma(), disconnectPrisma(), disconnectPrisma()]);
+      await disconnectPrisma();
+      assert.strictEqual(calls, 1);
+    } finally {
+      prisma.$disconnect = originalDisconnect;
+    }
+  });
+
+  await test('does not register process lifecycle handlers', () => {
+    const moduleUrl = new URL('../../src/lib/prisma.js', import.meta.url).href;
+    const script = `
+      await import(${JSON.stringify(moduleUrl)});
+      console.log(JSON.stringify({
+        exit: process.listenerCount('exit'),
+        SIGINT: process.listenerCount('SIGINT'),
+        SIGTERM: process.listenerCount('SIGTERM'),
+        uncaughtException: process.listenerCount('uncaughtException'),
+      }));
+    `;
+    const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+      encoding: 'utf8',
+    });
+
+    assert.strictEqual(result.status, 0, result.stderr);
+    assert.deepStrictEqual(JSON.parse(result.stdout.trim()), {
+      exit: 0,
+      SIGINT: 0,
+      SIGTERM: 0,
+      uncaughtException: 0,
+    });
   });
 });
