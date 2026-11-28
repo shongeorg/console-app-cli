@@ -11,13 +11,14 @@ import { ArchiveNoteCommand } from './ArchiveNoteCommand.js';
 import { SearchNotesCommand } from './SearchNotesCommand.js';
 import { StatsCommand } from './StatsCommand.js';
 import { HistoryCommand } from './HistoryCommand.js';
+import { features } from '../features/index.js';
 
 /**
- * @fileoverview Command registry - all available commands
+ * @fileoverview Command registry - core commands plus feature modules
  * @module commands/index
  */
 
-export const commands = {
+const coreCommands = {
   [HelpCommand.name]: HelpCommand,
   [CategoriesCommand.name]: CategoriesCommand,
   [NotesCommand.name]: NotesCommand,
@@ -32,6 +33,16 @@ export const commands = {
   [StatsCommand.name]: StatsCommand,
   [HistoryCommand.name]: HistoryCommand,
 };
+
+// Feature modules contribute commands without touching the core registry logic.
+const featureCommands = Object.assign(
+  {},
+  ...features.flatMap(feature => feature.commands || []).map(Command => ({
+    [Command.name]: Command,
+  })),
+);
+
+export const commands = { ...coreCommands, ...featureCommands };
 
 /**
  * Find command names or aliases claimed by more than one owner.

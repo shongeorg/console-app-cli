@@ -26,4 +26,30 @@ model Note {
   archived   Boolean  @default(false)
   categoryId Int
   category   Category @relation(fields: [categoryId], references: [id])
+  todos      Todo[]
+}
+
+model Todo {
+  id              Int        @id @default(autoincrement())
+  title           String
+  completed       Boolean    @default(false)
+  estimateMinutes Int?
+  spentMinutes    Int?
+  dueAt           DateTime?
+  noteId          Int
+  note            Note       @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  outgoingLinks   TodoLink[] @relation("TodoLinksFrom")
+  incomingLinks   TodoLink[] @relation("TodoLinksTo")
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+}
+
+model TodoLink {
+  id         Int  @id @default(autoincrement())
+  fromTodoId Int
+  toTodoId   Int
+  fromTodo   Todo @relation("TodoLinksFrom", fields: [fromTodoId], references: [id], onDelete: Cascade)
+  toTodo     Todo @relation("TodoLinksTo", fields: [toTodoId], references: [id], onDelete: Cascade)
+
+  @@unique([fromTodoId, toTodoId])
 }

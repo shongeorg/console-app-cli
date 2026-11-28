@@ -85,7 +85,9 @@ io.onLine(async (line) => {
   // Execute command
   try {
     const command = new CommandClass();
-    await command.execute(argsString);
+    // First argument stays the raw string for existing commands; structured
+    // args let newer feature commands accept multiple arguments safely.
+    await command.execute(argsString, args);
   } catch (error) {
     dd.error(formatError(error, 'Error'));
     logDevDetails(error);
