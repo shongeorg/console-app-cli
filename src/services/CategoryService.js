@@ -1,4 +1,5 @@
 import { getPrisma } from '../lib/prisma.js';
+import { isPrismaCode } from '../utils/prismaErrors.js';
 
 /**
  * @fileoverview CategoryService - Database operations for categories
@@ -79,37 +80,40 @@ export const CategoryService = {
    */
   async update(id, name) {
     const prisma = getPrisma();
-    const existing = await this.findById(id);
-    if (!existing) {
-      return null;
-    }
 
-    return prisma.category.update({
-      where: { id: Number(id) },
-      data: { name },
-    });
+    try {
+      return await prisma.category.update({
+        where: { id: Number(id) },
+        data: { name },
+      });
+    } catch (error) {
+      if (isPrismaCode(error, 'P2025')) return null;
+      throw error;
+    }
   },
 
   /**
    * Delete category
    * @param {number} id - Category ID
-   * @returns {Promise<boolean>} True if deleted, false if not found or has notes
+   * @returns {Promise<boolean>} True if deleted, false if not found; throws if notes exist
    */
   async delete(id) {
     const prisma = getPrisma();
-    const existing = await this.findById(id, true);
-    if (!existing) {
-      return false;
-    }
 
-    if (existing.notes.length > 0) {
-      throw new Error('Cannot delete category with notes');
+    try {
+      await prisma.category.delete({
+        where: { id: Number(id) },
+      });
+      return true;
+    } catch (error) {
+      if (isPrismaCode(error, 'P2025')) return false;
+      // The foreign key is the authoritative guard: notes added after a
+      // pre-check can no longer slip through the delete.
+      if (isPrismaCode(error, 'P2003')) {
+        throw new Error('Cannot delete category with notes');
+      }
+      throw error;
     }
-
-    await prisma.category.delete({
-      where: { id: Number(id) },
-    });
-    return true;
   },
 
   /**

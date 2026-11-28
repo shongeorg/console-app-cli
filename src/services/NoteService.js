@@ -1,4 +1,5 @@
 import { getPrisma } from '../lib/prisma.js';
+import { isPrismaCode } from '../utils/prismaErrors.js';
 
 /**
  * @fileoverview NoteService - Database operations for notes
@@ -101,18 +102,21 @@ export const NoteService = {
    */
   async update(id, data) {
     const prisma = getPrisma();
-    const existing = await this.findById(id, false);
-    if (!existing) {
-      return null;
-    }
 
-    return prisma.note.update({
-      where: { id: Number(id) },
-      data,
-      include: {
-        category: true,
-      },
-    });
+    try {
+      return await prisma.note.update({
+        where: { id: Number(id) },
+        data,
+        include: {
+          category: true,
+        },
+      });
+    } catch (error) {
+      // P2025 means the row disappeared between lookup and mutation (or never
+      // existed). Preserve the historical `null` result for callers.
+      if (isPrismaCode(error, 'P2025')) return null;
+      throw error;
+    }
   },
 
   /**
@@ -122,15 +126,16 @@ export const NoteService = {
    */
   async delete(id) {
     const prisma = getPrisma();
-    const existing = await this.findById(id, false);
-    if (!existing) {
-      return false;
-    }
 
-    await prisma.note.delete({
-      where: { id: Number(id) },
-    });
-    return true;
+    try {
+      await prisma.note.delete({
+        where: { id: Number(id) },
+      });
+      return true;
+    } catch (error) {
+      if (isPrismaCode(error, 'P2025')) return false;
+      throw error;
+    }
   },
 
   /**
@@ -139,17 +144,25 @@ export const NoteService = {
    * @returns {Promise<Object|null>} Updated note or null
    */
   async toggleArchive(id) {
-    const note = await this.findById(id, false);
-    if (!note) {
-      return null;
-    }
-
     const prisma = getPrisma();
-    return prisma.note.update({
-      where: { id: Number(id) },
-      data: { archived: !note.archived },
-      include: { category: true },
+
+    // Prisma has no boolean toggle primitive; a single SQL UPDATE avoids the
+    // read-modify-write race where two toggles could compute the same value.
+    const rows = await prisma.$queryRaw`
+      UPDATE "Note"
+      SET "archived" = NOT "archived"
+      WHERE "id" = ${Number(id)}
+      RETURNING "id", "title", "content", "archived", "categoryId"
+    `;
+
+    const note = rows[0];
+    if (!note) return null;
+
+    const category = await prisma.category.findUnique({
+      where: { id: note.categoryId },
     });
+
+    return { ...note, category };
   },
 
   /**

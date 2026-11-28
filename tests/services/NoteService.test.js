@@ -156,6 +156,21 @@ test('NoteService', async () => {
     assert.strictEqual(updated, null);
   });
 
+  await test('update - should reject database constraint failures', async () => {
+    const category = await createTestCategory();
+    const note = await createTestNote(category.id);
+
+    try {
+      await assert.rejects(
+        () => NoteService.update(note.id, { categoryId: 999999 }),
+        (error) => error.code === 'P2003',
+      );
+    } finally {
+      await NoteService.delete(note.id);
+      await CategoryService.delete(category.id);
+    }
+  });
+
   await test('delete - should delete note', async () => {
     const category = await createTestCategory();
     const note = await createTestNote(category.id);
@@ -193,6 +208,11 @@ test('NoteService', async () => {
     // Cleanup
     await NoteService.delete(note.id);
     await CategoryService.delete(category.id);
+  });
+
+  await test('toggleArchive - should return null for non-existent', async () => {
+    const toggled = await NoteService.toggleArchive(999999);
+    assert.strictEqual(toggled, null);
   });
 
   await test('getStats - should return statistics', async () => {
