@@ -34,12 +34,15 @@ export class CreateNoteCommand extends BaseCommand {
     const parsedData = this.parseJSON(noteData);
     if (!parsedData) return;
 
-    const { title, content, categoryId } = this.getRequiredFields(
-      parsedData,
-      ['title', 'content', 'categoryId']
-    );
+    const requiredFields = this.getRequiredFields(parsedData, [
+      'title',
+      'content',
+      'categoryId',
+    ]);
 
-    if (!title || !content || !categoryId) return;
+    if (!requiredFields) return;
+
+    const { title, content, categoryId } = requiredFields;
 
     const numCategoryId = this.validateNumber(categoryId, 'categoryId');
     if (numCategoryId === null) return;
