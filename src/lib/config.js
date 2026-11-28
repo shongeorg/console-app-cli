@@ -26,26 +26,65 @@ const ANSI = {
  */
 export function parseEnvContent(content) {
   const result = {};
-  const lines = content.split('\n');
+  const lines = content.split(/\r?\n/);
   
   for (const line of lines) {
-    const trimmed = line.trim();
+    let trimmed = line.trim();
     
     // Skip empty lines and comments
     if (!trimmed || trimmed.startsWith('#')) {
       continue;
     }
+
+    // Accept the common `export KEY=value` spelling.
+    if (trimmed.startsWith('export ')) {
+      trimmed = trimmed.slice('export '.length).trim();
+    }
     
-    const [key, ...valueParts] = trimmed.split('=');
-    if (!key || valueParts.length === 0) {
+    const separator = trimmed.indexOf('=');
+    if (separator === -1) {
+      continue;
+    }
+
+    const key = trimmed.slice(0, separator).trim();
+    if (!key) {
       continue;
     }
     
-    const value = valueParts.join('=').replace(/^["']|["']$/g, '');
-    result[key.trim()] = value;
+    let value = trimmed.slice(separator + 1).trim();
+
+    // Quoted values keep spaces, # and = verbatim. An inline comment is only
+    // stripped from an unquoted value when whitespace separates it.
+    const quoted = value.match(/^(["'])([\s\S]*)\1(?:\s+#.*)?$/);
+    if (quoted) {
+      value = quoted[2];
+    } else {
+      value = value.replace(/\s+#.*$/, '').trim();
+    }
+
+    result[key] = value;
   }
   
   return result;
+}
+
+/**
+ * Apply parsed .env values to an environment object.
+ * Values already supplied externally win: an existing key (including an empty
+ * string) is left untouched.
+ *
+ * @param {Record<string, string>} env - Parsed file values
+ * @param {Record<string, string>} [target] - Environment to update
+ * @returns {Record<string, string>} The same target object
+ */
+export function applyEnv(env, target = process.env) {
+  for (const [key, value] of Object.entries(env)) {
+    if (target[key] === undefined) {
+      target[key] = value;
+    }
+  }
+
+  return target;
 }
 
 /**
@@ -153,8 +192,8 @@ export function initConfig() {
   // Load .env file
   const env = loadEnv();
   
-  // Merge with process.env
-  Object.assign(process.env, env);
+  // Merge with process.env, keeping externally supplied values intact.
+  applyEnv(env);
   
   // Validate required variables and the connection string format
   validateEnv(['DATABASE_URL']);

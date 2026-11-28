@@ -7,6 +7,7 @@ import {
   getEnv, 
   getRequiredEnv,
   validateDatabaseUrl,
+  applyEnv,
   initConfig 
 } from '../../src/lib/config.js';
 
@@ -41,6 +42,60 @@ test('parseEnvContent', async () => {
     const content = 'FOO=\nBAZ=qux';
     const result = parseEnvContent(content);
     assert.deepStrictEqual(result, { FOO: '', BAZ: 'qux' });
+  });
+
+  await test('should trim whitespace around keys and values', () => {
+    const result = parseEnvContent('  FOO  =  bar  \n\tBAZ=qux\t');
+    assert.deepStrictEqual(result, { FOO: 'bar', BAZ: 'qux' });
+  });
+
+  await test('should strip inline comments only from unquoted values', () => {
+    const result = parseEnvContent('FOO=bar # note\nBAZ="hash # kept"\nQIX=tag#kept');
+    assert.deepStrictEqual(result, {
+      FOO: 'bar',
+      BAZ: 'hash # kept',
+      QIX: 'tag#kept',
+    });
+  });
+
+  await test('should keep an inline comment out of quoted values', () => {
+    assert.deepStrictEqual(
+      parseEnvContent('FOO="bar" # note'),
+      { FOO: 'bar' },
+    );
+  });
+
+  await test('should accept an export prefix', () => {
+    assert.deepStrictEqual(parseEnvContent('export FOO=bar'), { FOO: 'bar' });
+  });
+
+  await test('should skip malformed lines and empty keys', () => {
+    const result = parseEnvContent('NO_SEPARATOR\n  = value\n=other\nFOO=bar');
+    assert.deepStrictEqual(result, { FOO: 'bar' });
+  });
+
+  await test('should handle CRLF line endings', () => {
+    assert.deepStrictEqual(
+      parseEnvContent('FOO=bar\r\nBAZ=qux\r\n'),
+      { FOO: 'bar', BAZ: 'qux' },
+    );
+  });
+});
+
+test('applyEnv', async () => {
+  await test('fills missing values without overwriting existing ones', () => {
+    const target = { EXISTING: 'external', EMPTY: '' };
+    const result = applyEnv(
+      { EXISTING: 'from-file', EMPTY: 'from-file', MISSING: 'from-file' },
+      target,
+    );
+
+    assert.strictEqual(result, target);
+    assert.deepStrictEqual(target, {
+      EXISTING: 'external',
+      EMPTY: '',
+      MISSING: 'from-file',
+    });
   });
 });
 
@@ -141,16 +196,22 @@ test('loadEnv', async () => {
 
 test('initConfig', async () => {
   await test('should load config with DATABASE_URL', () => {
-    // This will throw if DATABASE_URL is not in .env
+    const config = initConfig();
+    assert.ok(config.databaseUrl, 'databaseUrl should exist');
+  });
+
+  await test('keeps an externally supplied DATABASE_URL over the .env value', () => {
+    const saved = process.env.DATABASE_URL;
+    const external = 'postgresql://external:pass@localhost:5432/external_db';
+
     try {
-      const config = initConfig();
-      assert.ok(config.databaseUrl, 'databaseUrl should exist');
-    } catch (error) {
-      // If throws, it should be about missing DATABASE_URL
-      if (error.message.includes('DATABASE_URL')) {
-        assert.ok(true, 'Expected error about missing DATABASE_URL');
+      process.env.DATABASE_URL = external;
+      assert.strictEqual(initConfig().databaseUrl, external);
+    } finally {
+      if (saved === undefined) {
+        delete process.env.DATABASE_URL;
       } else {
-        throw error;
+        process.env.DATABASE_URL = saved;
       }
     }
   });
