@@ -125,6 +125,11 @@ docker compose exec db pg_isready -U consoleapp -d consoleapp_dev
 Решта вживаних аліасів збережена: `create`/`new`/`add`, `edit`/`update`,
 `stats`/`info`, `search`/`find` та інші. Повний список доступний через `help`.
 
+Історія команд зберігається в `~/.console-app-history` по одній команді на рядок
+(обмеження — 1000 останніх записів). Шлях можна змінити через
+`CONSOLE_APP_HISTORY_FILE`. Пошкоджений файл переміщається в `.corrupt-*`, а помилки
+читання/запису повідомляються, а не ігноруються.
+
 ## Структура
 
 - `src/index.js` — точка входу CLI (реєстр команд, історія, completion).

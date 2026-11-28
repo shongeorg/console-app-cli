@@ -1,79 +1,137 @@
-import { readFileSync, writeFileSync, existsSync, appendFileSync } from 'node:fs';
+import {
+  readFileSync,
+  writeFileSync,
+  existsSync,
+  mkdirSync,
+  renameSync,
+  unlinkSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
+import { formatError } from './errors.js';
 
 /**
- * @fileoverview Command history manager (file-based)
+ * @fileoverview Command history manager (file-based, one command per line)
  * Pure JS implementation without dependencies
  * @module utils/history
  */
 
-const HISTORY_FILE = join(homedir(), '.console-app-history');
-const MAX_HISTORY = 1000;
+const DEFAULT_HISTORY_FILE = join(homedir(), '.console-app-history');
+export const MAX_HISTORY = 1000;
 
 /**
- * Get history file path
+ * Get history file path. Tests and power users can override it with
+ * CONSOLE_APP_HISTORY_FILE.
  * @returns {string}
  */
 export function getHistoryFile() {
-  return HISTORY_FILE;
+  return process.env.CONSOLE_APP_HISTORY_FILE || DEFAULT_HISTORY_FILE;
+}
+
+function reportHistoryError(action, error) {
+  console.error(formatError(error, `History: cannot ${action}`));
+}
+
+/** Keep a damaged file recoverable instead of overwriting it blindly. */
+function quarantine(file) {
+  const backup = `${file}.corrupt-${Date.now()}`;
+  try {
+    renameSync(file, backup);
+    console.error(`History: moved unreadable history to ${backup}`);
+  } catch (error) {
+    reportHistoryError('back up history', error);
+  }
 }
 
 /**
- * Load history from file
- * @returns {string[]} Array of history lines
+ * Load history from file. Missing files are normal; unreadable or malformed
+ * files are reported and their contents are preserved under a backup name.
+ * @returns {string[]} Array of history lines (at most MAX_HISTORY)
  */
 export function loadHistory() {
-  if (!existsSync(HISTORY_FILE)) {
+  const file = getHistoryFile();
+  if (!existsSync(file)) {
     return [];
   }
 
+  let buffer;
   try {
-    const content = readFileSync(HISTORY_FILE, 'utf-8');
-    const lines = content.split('\n').filter(line => line.trim() !== '');
-    
-    // Return last MAX_HISTORY lines
-    return lines.slice(-MAX_HISTORY);
-  } catch {
+    buffer = readFileSync(file);
+  } catch (error) {
+    reportHistoryError('read history', error);
     return [];
+  }
+
+  let content;
+  try {
+    content = new TextDecoder('utf-8', { fatal: true }).decode(buffer);
+  } catch {
+    quarantine(file);
+    return [];
+  }
+
+  if (content.includes('\0')) {
+    quarantine(file);
+    return [];
+  }
+
+  const lines = content.split(/\r?\n/).filter(line => line.trim() !== '');
+  return lines.slice(-MAX_HISTORY);
+}
+
+/** Write the whole history through a temp file so readers never see a partial file. */
+function writeHistory(history) {
+  const file = getHistoryFile();
+  mkdirSync(dirname(file), { recursive: true });
+
+  const temp = join(dirname(file), `.${basename(file)}.tmp-${process.pid}-${Date.now()}`);
+  try {
+    writeFileSync(temp, history.map(line => `${line}\n`).join(''), 'utf-8');
+    renameSync(temp, file);
+  } catch (error) {
+    try {
+      unlinkSync(temp);
+    } catch {
+      // The temp file may never have been created.
+    }
+    throw error;
   }
 }
 
 /**
- * Save a single command to history
+ * Save a single command to history.
  * @param {string} command - Command to save
+ * @returns {boolean} True when the command was persisted
  */
 export function saveToHistory(command) {
-  if (!command || !command.trim()) {
-    return;
+  if (typeof command !== 'string' || !command.trim()) {
+    return false;
   }
 
-  const trimmed = command.trim();
-  
   try {
-    appendFileSync(HISTORY_FILE, trimmed + '\n', 'utf-8');
-    
-    // Trim history file if too large
     const history = loadHistory();
-    if (history.length > MAX_HISTORY) {
-      const recent = history.slice(-MAX_HISTORY);
-      writeFileSync(HISTORY_FILE, recent.join('\n') + '\n', 'utf-8');
-    }
-  } catch {
-    // Silently fail if can't write to history
+    const updated = [...history, command.trim()].slice(-MAX_HISTORY);
+    writeHistory(updated);
+    return true;
+  } catch (error) {
+    reportHistoryError('save history', error);
+    return false;
   }
 }
 
 /**
- * Clear all history
+ * Clear all history.
+ * @returns {boolean} True when history was cleared
  */
 export function clearHistory() {
   try {
-    if (existsSync(HISTORY_FILE)) {
-      writeFileSync(HISTORY_FILE, '', 'utf-8');
+    if (existsSync(getHistoryFile())) {
+      writeHistory([]);
     }
-  } catch {
-    // Silently fail
+    return true;
+  } catch (error) {
+    reportHistoryError('clear history', error);
+    return false;
   }
 }
 
@@ -102,11 +160,11 @@ export function getRecentHistory(limit = 10) {
  */
 export function searchHistory(query) {
   if (!query) return [];
-  
+
   const history = loadHistory();
   const lowerQuery = query.toLowerCase();
-  
-  return history.filter(cmd => 
+
+  return history.filter(cmd =>
     cmd.toLowerCase().includes(lowerQuery)
   );
 }
