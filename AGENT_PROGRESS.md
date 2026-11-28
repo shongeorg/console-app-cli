@@ -2,7 +2,7 @@
 
 ## Current task
 
-Пріоритет 0, п. 1 (AGENT_TASKS.md) — обробка обов'язкових полів у `CreateNoteCommand`.
+Пріоритет 0, п. 2–3 та Пріоритет 1, п. 7 (AGENT_TASKS.md).
 
 ## Status
 
@@ -10,26 +10,31 @@ done
 
 ## Files changed
 
-- `src/commands/CreateNoteCommand.js` — результат `getRequiredFields()` перевіряється до деструктурування; за відсутності полів команда повертається з повідомленням, не створюючи нотатку.
-- `tests/commands/CreateNoteCommand.test.js` — нові регресійні тести (missing title/content/categoryId, некоректний categoryId, відсутня категорія, валідний ввід). Заглушки сервісів локальні для кожного тесту, без глобальних хуків, щоб не зачіпати інші тестові файли.
+- `src/utils/prompts.js` — `password()` переписаний на єдиний механізм `readline.emitKeypressEvents` + raw mode: немає ехо, слухачі знімаються, raw-стан і курсор відновлюються на Enter/Ctrl+C/помилці/EOF; порожній ввід повертає `''`. Додано `ANSI.dim`, який раніше використовувався без оголошення.
+- `tests/utils/password.test.js` — нові тести зі штучними потоками: Enter, порожній ввід, backspace, EOF, Ctrl+C, відновлення raw-режиму та видалення слухачів.
+- `tests/commands/index.test.js` — 8 випадків `assert.doesNotThrow(async () => ...)` замінено на `await assert.doesNotReject(...)`, щоб асинхронні помилки не ігнорувалися.
 
-Попередній виконаний етап (Пріоритет 5, локальна БД у Docker): `docker-compose.yml`, `.env`, `.env.example`, `package.json`, `scripts/setup-test-db.js`, `tests/run.js`, `README.md`, `AGENT_TASKS.md`. Закомічено як `a0f0e37`.
+Попередні виконані етапи:
+- Пріоритет 0, п. 1 — `src/commands/CreateNoteCommand.js` + `tests/commands/CreateNoteCommand.test.js` (коміт `eca4f4a`).
+- Пріоритет 5, п. 16–21 — локальний PostgreSQL у Docker (коміт `a0f0e37`).
 
 ## Tests executed
 
-- `npm run test:file -- tests/commands/CreateNoteCommand.test.js` — 7 тестів, 7 pass, 0 fail.
-- `npm test` — 150 тестів, 150 pass, 0 fail (11 файлів; інтеграційні тести на `consoleapp_test`).
+- `npm run test:file -- tests/utils/password.test.js` — 7 тестів, 7 pass, 0 fail.
+- `npm run test:file -- tests/commands/index.test.js` — 38 тестів, 38 pass, 0 fail.
+- `npm test` — 157 тестів, 157 pass, 0 fail (12 файлів; інтеграційні тести на `consoleapp_test`).
 
 ## Unresolved issues
 
-- Пріоритет 0, п. 2: `password()` у `src/utils/prompts.js` одночасно використовує `rl.question()` і `process.stdin.on('data')`, не прибирає слухачів і не відновлює стан термінала.
-- Пріоритет 0, п. 3: `ANSI.dim` використовується в `prompts.js`, але не оголошений у локальному `ANSI`.
-- Пріоритет 1, п. 7: в `tests/commands/index.test.js` є `assert.doesNotThrow(async () => ...)`, що не перевіряє асинхронні помилки.
+- Пріоритет 1, п. 4: головний CLI в `src/index.js` і промпти в `src/utils/prompts.js` створюють окремі readline-інтерфейси над одним stdin — можливі конфлікти в інтерактивних командах (`update-note`, `create-category`, `delete-note`).
+- Пріоритет 1, п. 5: валідація аргументів/помилки в частині команд ще не повністю приведена до єдиного вигляду.
+- Пріоритет 1, п. 6: можливий колізійний аліас `n` (`notes` / `note`) — потребує перевірки.
+- Пріоритет 2, п. 8–12: lifecycle Prisma, race-safe мутації, оптимізація статистики, конфігурація/env-парсер.
 
 ## Next task
 
-Пріоритет 0, п. 2 — виправити password prompt: один механізм вводу, без ехо, відновлення стану термінала, коректна обробка Enter/Ctrl+C/порожнього вводу, тести.
+Пріоритет 1, п. 4 — об'єднати lifecycle readline: один власник stdin, детерміноване очищення, коректне повернення керування до головного CLI після промптів, тести послідовних промптів.
 
 ## Last completed step
 
-`npm test` → 150/150 pass після фіксу обов'язкових полів у `CreateNoteCommand`.
+`npm test` → 157/157 pass після перепису `password()`, додавання `ANSI.dim` і виправлення асинхронних тверджень.

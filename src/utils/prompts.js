@@ -1,4 +1,4 @@
-import readline from 'node:readline';
+import readline, { emitKeypressEvents } from 'node:readline';
 
 /**
  * @fileoverview Interactive prompts (like inquirer)
@@ -9,6 +9,7 @@ import readline from 'node:readline';
 const ANSI = {
   reset: '\x1b[0m',
   bold: '\x1b[1m',
+  dim: '\x1b[2m',
   green: '\x1b[32m',
   yellow: '\x1b[33m',
   blue: '\x1b[34m',
@@ -67,38 +68,96 @@ export async function prompt(message, options = {}) {
 }
 
 /**
+ * Read a hidden password from a single input stream.
+ * Terminal-specific behavior is isolated here so it can be tested with fake streams.
+ * @param {Object} options - Reader options
+ * @param {string} [options.message] - Prompt message
+ * @param {NodeJS.ReadableStream} [options.input] - Input stream
+ * @param {NodeJS.WritableStream} [options.output] - Output stream
+ * @returns {Promise<string>} Entered password (may be empty)
+ */
+export function readPassword({ message = 'Password', input = process.stdin, output = process.stdout } = {}) {
+  return new Promise((resolve, reject) => {
+    let value = '';
+    let finished = false;
+
+    const isTTY = Boolean(input.isTTY && output.isTTY);
+    const wasRaw = input.isRaw === true;
+
+    emitKeypressEvents(input);
+
+    const cleanup = () => {
+      input.removeListener('keypress', onKeypress);
+      input.removeListener('end', onEnd);
+      input.removeListener('error', onError);
+
+      if (isTTY) {
+        if (typeof input.setRawMode === 'function') {
+          input.setRawMode(wasRaw);
+        }
+        output.write(`${ANSI.show}\n`);
+      }
+    };
+
+    const finish = (error, result) => {
+      if (finished) return;
+      finished = true;
+      cleanup();
+
+      if (error) {
+        reject(error);
+      } else {
+        resolve(result);
+      }
+    };
+
+    const onKeypress = (str, key) => {
+      if (key?.ctrl && key.name === 'c') {
+        finish(new Error('Password input interrupted'));
+        return;
+      }
+
+      if (key?.name === 'return' || str === '\r' || str === '\n') {
+        finish(null, value);
+        return;
+      }
+
+      if (key?.name === 'backspace') {
+        value = value.slice(0, -1);
+        return;
+      }
+
+      if (key?.ctrl || key?.meta) return;
+      if (typeof str === 'string') value += str;
+    };
+
+    const onEnd = () => finish(null, value);
+    const onError = (error) => finish(error);
+
+    input.on('keypress', onKeypress);
+    input.once('end', onEnd);
+    input.once('error', onError);
+
+    output.write(`${message}: `);
+
+    if (isTTY) {
+      output.write(ANSI.hide);
+      if (typeof input.setRawMode === 'function') {
+        input.setRawMode(true);
+      }
+    }
+
+    input.resume();
+  });
+}
+
+/**
  * Prompt for password (hidden input)
  * @param {string} message - Prompt message
  * @returns {Promise<string>}
  */
-export async function password(message) {
-  const rl = createRL();
-  const tty = process.stdin.isTTY;
-  
-  // Hide cursor
-  if (tty) process.stdout.write(ANSI.hide);
-  
-  return new Promise((resolve) => {
-    let input = '';
-    
-    rl.question(`${message}: `, () => {
-      // This is simplified - real password masking needs more work
-      rl.close();
-      if (tty) process.stdout.write(ANSI.show);
-      resolve(input);
-    });
-    
-    // Handle input without echo
-    process.stdin.on('data', (char) => {
-      if (char === '\r' || char === '\n') {
-        process.stdin.emit('end');
-      } else if (char === '\x7f' || char === '\b') {
-        input = input.slice(0, -1);
-      } else {
-        input += char;
-      }
-    });
-  });
+export function password(message) {
+  return readPassword({ message });
 }
 
 /**

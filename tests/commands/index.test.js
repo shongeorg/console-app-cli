@@ -87,7 +87,7 @@ test('HelpCommand', async () => {
 
   await test('should execute without errors', async () => {
     const command = new HelpCommand();
-    assert.doesNotThrow(async () => {
+    await assert.doesNotReject(async () => {
       await command.execute();
     });
   });
@@ -102,7 +102,7 @@ test('CategoriesCommand', async () => {
 
   await test('should execute without errors', async () => {
     const command = new CategoriesCommand();
-    assert.doesNotThrow(async () => {
+    await assert.doesNotReject(async () => {
       await command.execute();
     });
   });
@@ -117,7 +117,7 @@ test('NotesCommand', async () => {
 
   await test('should execute without errors', async () => {
     const command = new NotesCommand();
-    assert.doesNotThrow(async () => {
+    await assert.doesNotReject(async () => {
       await command.execute();
     });
   });
@@ -132,14 +132,14 @@ test('CreateNoteCommand', async () => {
 
   await test('should show error for missing data', async () => {
     const command = new CreateNoteCommand();
-    assert.doesNotThrow(async () => {
+    await assert.doesNotReject(async () => {
       await command.execute();
     });
   });
 
   await test('should show error for invalid JSON', async () => {
     const command = new CreateNoteCommand();
-    assert.doesNotThrow(async () => {
+    await assert.doesNotReject(async () => {
       await command.execute('invalid json');
     });
   });
@@ -154,14 +154,14 @@ test('NoteByIdCommand', async () => {
 
   await test('should show error for missing ID', async () => {
     const command = new NoteByIdCommand();
-    assert.doesNotThrow(async () => {
+    await assert.doesNotReject(async () => {
       await command.execute();
     });
   });
 
   await test('should show error for invalid ID', async () => {
     const command = new NoteByIdCommand();
-    assert.doesNotThrow(async () => {
+    await assert.doesNotReject(async () => {
       await command.execute('abc');
     });
   });
@@ -224,7 +224,7 @@ test('StatsCommand', async () => {
 
   await test('should execute without errors', async () => {
     const command = new StatsCommand();
-    assert.doesNotThrow(async () => {
+    await assert.doesNotReject(async () => {
       await command.execute();
     });
   });
