@@ -34,6 +34,43 @@ export const commands = {
 };
 
 /**
+ * Find command names or aliases claimed by more than one owner.
+ * A token shared by a command's own name and its own alias is allowed.
+ * @param {Record<string, Function>} map - Command registry to inspect
+ * @returns {string[]} Human-readable collisions
+ */
+export function findCommandCollisions(map) {
+  const owners = new Map();
+  const collisions = [];
+
+  const claim = (token, source, owner) => {
+    const previous = owners.get(token);
+    if (previous && previous !== owner) {
+      collisions.push(`"${token}" (${source}) is claimed by ${previous} and ${owner}`);
+      return;
+    }
+    owners.set(token, owner);
+  };
+
+  for (const name of Object.keys(map)) {
+    claim(name, 'command name', name);
+  }
+
+  for (const [name, CommandClass] of Object.entries(map)) {
+    for (const alias of CommandClass.aliases || []) {
+      claim(alias, `alias of ${name}`, name);
+    }
+  }
+
+  return collisions;
+}
+
+const collisions = findCommandCollisions(commands);
+if (collisions.length > 0) {
+  throw new Error(`Duplicate command names or aliases: ${collisions.join('; ')}`);
+}
+
+/**
  * Get command by name or alias
  * @param {string} name - Command name or alias
  * @returns {BaseCommand|null}

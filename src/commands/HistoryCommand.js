@@ -21,7 +21,8 @@ export class HistoryCommand extends BaseCommand {
   }
 
   static get aliases() {
-    return ['hist', 'h'];
+    // 'h' belongs to `help`; use `hist` for history.
+    return ['hist'];
   }
 
   async execute(arg) {

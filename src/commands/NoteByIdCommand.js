@@ -20,7 +20,8 @@ export class NoteByIdCommand extends BaseCommand {
   }
 
   static get aliases() {
-    return ['n'];
+    // 'n' belongs to `notes` (see command registry collision checks).
+    return [];
   }
 
   async execute(id) {
