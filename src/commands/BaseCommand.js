@@ -1,4 +1,3 @@
-import { getPrisma } from '../lib/prisma.js';
 import { table } from '../utils/table.js';
 import { dd } from '../utils/dd.js';
 import { formatError, logDevDetails } from '../utils/errors.js';
@@ -49,15 +48,6 @@ export class BaseCommand {
    */
   async execute(...args) {
     throw new Error('execute() must be implemented in child class');
-  }
-
-  /**
-   * Get Prisma client
-   * @protected
-   * @returns {PrismaClient}
-   */
-  get prisma() {
-    return getPrisma();
   }
 
   /**

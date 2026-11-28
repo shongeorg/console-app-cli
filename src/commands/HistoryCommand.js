@@ -1,5 +1,5 @@
 import { BaseCommand } from './BaseCommand.js';
-import { loadHistory, clearHistory, getHistoryCount } from '../utils/history.js';
+import { loadHistory, clearHistory } from '../utils/history.js';
 import { confirm } from '../utils/prompts.js';
 
 /**
@@ -42,8 +42,11 @@ export class HistoryCommand extends BaseCommand {
         return;
       }
       
-      clearHistory();
-      this.success('History cleared');
+      if (clearHistory()) {
+        this.success('History cleared');
+      } else {
+        this.error('Could not clear history');
+      }
       return;
     }
 
