@@ -64,11 +64,13 @@ export function createInputController({
         return Promise.reject(new Error('Another prompt is already active'));
       }
 
-      if (text) output.write(text);
-
-      return new Promise((resolve, reject) => {
+      const answer = new Promise((resolve, reject) => {
         waiter = { resolve, reject };
       });
+
+      if (text) output.write(text);
+
+      return answer;
     },
 
     /** Register the main command-loop handler. */

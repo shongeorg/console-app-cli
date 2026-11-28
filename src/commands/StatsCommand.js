@@ -24,7 +24,9 @@ export class StatsCommand extends BaseCommand {
     return ['statistics', 'info'];
   }
 
-  async execute() {
+  async execute(args) {
+    if (!this.ensureNoArguments(args, StatsCommand.usage)) return;
+
     const stats = await NoteService.getStats();
     const categories = await CategoryService.getWithNotesCount();
 

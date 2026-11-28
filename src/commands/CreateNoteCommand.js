@@ -42,8 +42,13 @@ export class CreateNoteCommand extends BaseCommand {
 
     if (!requiredFields) return;
 
-    const { title, content, categoryId } = requiredFields;
+    const title = this.validateString(requiredFields.title, 'title');
+    if (title === null) return;
 
+    const content = this.validateString(requiredFields.content, 'content');
+    if (content === null) return;
+
+    const { categoryId } = requiredFields;
     const numCategoryId = this.validateNumber(categoryId, 'categoryId');
     if (numCategoryId === null) return;
 
@@ -63,7 +68,7 @@ export class CreateNoteCommand extends BaseCommand {
       
       this.success(`Created note #${newNote.id}: "${newNote.title}"`);
     } catch (error) {
-      this.error(`Error creating note: ${error.message}`);
+      this.reportError('Error creating note', error);
     }
   }
 }

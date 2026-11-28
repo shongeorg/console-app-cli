@@ -23,7 +23,9 @@ export class CategoriesCommand extends BaseCommand {
     return ['cats', 'cat'];
   }
 
-  async execute() {
+  async execute(args) {
+    if (!this.ensureNoArguments(args, CategoriesCommand.usage)) return;
+
     const categories = await CategoryService.getWithNotesCount();
 
     if (categories.length === 0) {

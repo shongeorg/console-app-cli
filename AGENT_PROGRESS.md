@@ -2,7 +2,7 @@
 
 ## Current task
 
-Пріоритет 1, п. 4 (AGENT_TASKS.md) — об'єднати readline-lifecycle: один власник stdin, детерміноване очищення, коректне повернення керування до головного CLI.
+Пріоритет 1, п. 5 (AGENT_TASKS.md) — валідація вводу та обробка помилок у всіх командах.
 
 ## Status
 
@@ -10,32 +10,38 @@ done
 
 ## Files changed
 
-- `src/lib/input.js` — новий спільний контролер вводу: одна readline-інтерфейсна інстанція, диспетчеризація рядка або в активний промпт, або в головний цикл команд; заборона одночасних промптів; `suspend()`/`resume()` для прихованого вводу; `onLine()`, `onClose()`, `close()`.
-- `src/index.js` — REPL більше не створює власний `readline.createInterface`; використовує `createInputController()`/`setInputController()`, `io.onLine()`, `io.onClose()`, `io.prompt()`. Completer збережено.
-- `src/utils/prompts.js` — `prompt()`, `confirm()`, `select()`, `multiSelect()` працюють через спільний контролер (`io.question`) замість окремих readline-інтерфейсів; додано опційну ін'єкцію `options.io` для тестів; прибрано `createRL()`. `password()` тепер призупиняє головний REPL на час прихованого вводу і гарантовано повертає його в `finally`.
-- `tests/lib/input.test.js` — нові тести: маршрутизація рядків у головний цикл, споживання відповіді промптом, послідовні промпти й виконання команди після них, відхилення паралельного промпту, suspend/resume для пароля (успіх і Ctrl+C).
+- `src/utils/errors.js` — нові чисті функції `sanitizeErrorMessage()`, `formatError()`, `logDevDetails()`: однорядкові повідомлення без URL з кредитами, `password=`/`api_key=`/`token=` тощо; деталі(stack) пишуться тільки при `NODE_ENV=development` і теж санітизуються.
+- `src/commands/BaseCommand.js` — `validateNumber()` тепер вимагає додатний безпечний integer і не приймає об’єкти/негативні значення; `parseJSON()` приймає тільки об’єкт (не `null`, масив чи рядок); додано `validateString()`, `ensureNoArguments()`, `reportError()`.
+- `src/commands/CreateNoteCommand.js` — `title`/`content` мають бути непорожніми рядками; помилки створення йдуть через `reportError()`.
+- `src/commands/CreateCategoryCommand.js`, `src/commands/SearchNotesCommand.js` — інтерактивні відповіді обрізаються.
+- `src/commands/UpdateNoteCommand.js` — порожня відповідь зберігає поточне значення (як обіцяно в коментарі), вибір категорії валідується, усі сервісні виклики в одному `try/catch`.
+- `src/commands/HelpCommand.js`, `NotesCommand.js`, `CategoriesCommand.js`, `StatsCommand.js`, `ExitCommand.js` — відхиляють неочікувані аргументи з `Usage:`.
+- `src/commands/HistoryCommand.js` — відхиляє невідомі дії замість тихого показу історії.
+- `src/commands/ArchiveNoteCommand.js`, `DeleteNoteCommand.js`, `src/index.js` — сирі `error.message` замінено на санітизовані повідомлення; у REPL додано `logDevDetails()`.
+- `src/lib/input.js` — `question()` тепер реєструє waiter до запису тексту запитання (усунено можливий race з миттєвою відповіддю у тестах).
+- `tests/utils/errors.test.js`, `tests/commands/validation.test.js` — нові регресійні тести.
 
 Попередні виконані етапи:
-- Пріоритет 0, п. 2–3 та Пріоритет 1, п. 7 — `src/utils/prompts.js`, `tests/utils/password.test.js`, `tests/commands/index.test.js` (коміт `cd2c5d0`).
-- Пріоритет 0, п. 1 — `src/commands/CreateNoteCommand.js` (коміт `eca4f4a`).
-- Пріоритет 5, п. 16–21 — локальний PostgreSQL у Docker (коміт `a0f0e37`).
+- Пріоритет 1, п. 4 — спільний readline-контролер (коміт `4e6d016`).
+- Пріоритет 0, п. 2–3 та Пріоритет 1, п. 7 — `cd2c5d0`.
+- Пріоритет 0, п. 1 — `eca4f4a`.
+- Пріоритет 5, п. 16–21 — локальний PostgreSQL у Docker (`a0f0e37`).
 
 ## Tests executed
 
-- `npm run test:file -- tests/lib/input.test.js tests/utils/password.test.js tests/utils/prompts.test.js` — 21 тест, 21 pass, 0 fail.
-- `npm test` — 164 тести, 164 pass, 0 fail (13 файлів; інтеграційні тести на `consoleapp_test`).
+- `npm run test:file -- tests/utils/errors.test.js tests/commands/validation.test.js tests/commands/CreateNoteCommand.test.js tests/lib/input.test.js` — 27 тестів, 27 pass, 0 fail.
+- `npm test` — 177 тестів, 177 pass, 0 fail (15 файлів; інтеграційні тести на `consoleapp_test`).
 
 ## Unresolved issues
 
-- Пріоритет 1, п. 5: валідація аргументів/помилки в частині команд ще не приведена до єдиного вигляду.
-- Пріоритет 1, п. 6: можливий колізійний аліас `n` (`notes` / `note`) — потребує перевірки.
-- `setupCompletion()` у `src/utils/completion.js` досі вішає власний `keypress`-слухач на `process.stdin`, але головний CLI його не використовує — його слід прибрати або перевести на спільний контролер у межах п. 5/6.
+- Пріоритет 1, п. 6: колізія аліаса `n` (`notes` / `note`) і `h` (`help` / `history`) — потребує виправлення й тестів.
+- `setupCompletion()` у `src/utils/completion.js` досі вішає власний `keypress`-слухач на `process.stdin`; основний CLI його не викликає, але функція залишається потенційним джерелом конфлікту.
 - Пріоритет 2, п. 8–12: lifecycle Prisma, race-safe мутації, оптимізація статистики, конфігурація/env-парсер.
 
 ## Next task
 
-Пріоритет 1, п. 5 — валідація вводу та обробка помилок у всіх командах: перевірка ID, рядків, чисел і додаткових аргументів на межі команди; без витоку URL/секретів у звичайний вивід.
+Пріоритет 1, п. 6 — виявити дублікати назв/аліасів під час реєстрації, надати кожному аліасу одного власника, зберегти вживані аліаси де можливо, додати тести пошуку за назвою/аліасом і дублікатів.
 
 ## Last completed step
 
-`npm test` → 164/164 pass після впровадження спільного контролера вводу й оновлення промптів.
+`npm test` → 177/177 pass після посилення валідації команд і санітизації помилок.

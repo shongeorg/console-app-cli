@@ -46,7 +46,7 @@ export class ArchiveNoteCommand extends BaseCommand {
         this.error('Failed to toggle archive status');
       }
     } catch (error) {
-      this.error(`Error: ${error.message}`);
+      this.reportError('Error', error);
     }
   }
 }

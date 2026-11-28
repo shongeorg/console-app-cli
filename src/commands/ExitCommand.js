@@ -23,7 +23,9 @@ export class ExitCommand extends BaseCommand {
     return ['quit', 'q'];
   }
 
-  async execute() {
+  async execute(args) {
+    if (!this.ensureNoArguments(args, ExitCommand.usage)) return;
+
     this.success('Bye!');
     await disconnectPrisma();
     process.exit(0);

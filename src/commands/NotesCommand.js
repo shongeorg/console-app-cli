@@ -23,7 +23,9 @@ export class NotesCommand extends BaseCommand {
     return ['n'];
   }
 
-  async execute() {
+  async execute(args) {
+    if (!this.ensureNoArguments(args, NotesCommand.usage)) return;
+
     const notes = await NoteService.findAll();
 
     if (notes.length === 0) {

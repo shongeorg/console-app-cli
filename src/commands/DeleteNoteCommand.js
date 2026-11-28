@@ -56,7 +56,7 @@ export class DeleteNoteCommand extends BaseCommand {
         this.error('Failed to delete note');
       }
     } catch (error) {
-      this.error(`Error deleting note: ${error.message}`);
+      this.reportError('Error deleting note', error);
     }
   }
 }

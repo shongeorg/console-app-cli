@@ -23,7 +23,9 @@ export class HelpCommand extends BaseCommand {
     return ['?', 'h'];
   }
 
-  async execute() {
+  async execute(args) {
+    if (!this.ensureNoArguments(args, HelpCommand.usage)) return;
+
     const commandList = Object.entries(commands).map(([name, cmd]) => ({
       command: name,
       description: cmd.description || 'No description',

@@ -29,7 +29,7 @@ export class CreateCategoryCommand extends BaseCommand {
 
     // If no name provided, prompt interactively
     if (!categoryName) {
-      categoryName = await prompt('Enter category name');
+      categoryName = (await prompt('Enter category name')).trim();
       
       if (!categoryName) {
         this.error('Category name is required');
@@ -41,7 +41,7 @@ export class CreateCategoryCommand extends BaseCommand {
       const category = await CategoryService.create(categoryName);
       this.success(`Created category #${category.id}: "${category.name}"`);
     } catch (error) {
-      this.error(`Error creating category: ${error.message}`);
+      this.reportError('Error creating category', error);
     }
   }
 }

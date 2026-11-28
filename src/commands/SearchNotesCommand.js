@@ -29,7 +29,7 @@ export class SearchNotesCommand extends BaseCommand {
 
     // If no query provided, prompt interactively
     if (!searchTerm) {
-      searchTerm = await prompt('Enter search query');
+      searchTerm = (await prompt('Enter search query')).trim();
       
       if (!searchTerm) {
         this.error('Search query is required');

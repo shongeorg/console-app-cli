@@ -4,6 +4,7 @@ import { getCommand, commands } from './commands/index.js';
 import { dd } from './utils/dd.js';
 import { saveToHistory, loadHistory } from './utils/history.js';
 import { enableSimpleCompletion } from './utils/completion.js';
+import { formatError, logDevDetails } from './utils/errors.js';
 import { createInputController, setInputController } from './lib/input.js';
 
 /**
@@ -81,7 +82,8 @@ io.onLine(async (line) => {
     const command = new CommandClass();
     await command.execute(argsString);
   } catch (error) {
-    dd.error(`Error: ${error.message}`);
+    dd.error(formatError(error, 'Error'));
+    logDevDetails(error);
   }
 
   io.prompt();

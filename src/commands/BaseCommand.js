@@ -1,6 +1,7 @@
 import { getPrisma } from '../lib/prisma.js';
 import { table } from '../utils/table.js';
 import { dd } from '../utils/dd.js';
+import { formatError, logDevDetails } from '../utils/errors.js';
 
 /**
  * @fileoverview BaseCommand - Base class for all commands
@@ -122,18 +123,66 @@ export class BaseCommand {
    * @returns {number|null} Parsed number or null
    */
   validateNumber(value, argName = 'ID') {
-    if (!value) {
+    if (value === undefined || value === null ||
+        (typeof value === 'string' && value.trim() === '')) {
       this.error(`Please provide ${argName.toLowerCase()}`);
       return null;
     }
-    
-    const num = Number(value);
-    if (!Number.isInteger(num)) {
+
+    if (typeof value !== 'string' && typeof value !== 'number') {
       this.error(`${argName} must be a valid number`);
       return null;
     }
-    
+
+    const num = Number(value);
+    if (!Number.isSafeInteger(num) || num <= 0) {
+      this.error(`${argName} must be a valid number`);
+      return null;
+    }
+
     return num;
+  }
+
+  /**
+   * Validate that a value is a non-empty string
+   * @protected
+   * @param {*} value - Value to validate
+   * @param {string} fieldName - Field name for error message
+   * @returns {string|null} Trimmed string or null
+   */
+  validateString(value, fieldName) {
+    if (typeof value !== 'string' || !value.trim()) {
+      this.error(`${fieldName} must be a non-empty string`);
+      return null;
+    }
+
+    return value.trim();
+  }
+
+  /**
+   * Reject unexpected arguments for commands that take none
+   * @protected
+   * @param {string} args - Remaining command line
+   * @param {string} usage - Expected usage
+   * @returns {boolean} True when no unexpected arguments remain
+   */
+  ensureNoArguments(args, usage) {
+    if (args === undefined || String(args).trim() === '') return true;
+
+    this.warn(`Unexpected argument(s): ${String(args).trim()}`);
+    console.log(`Usage: ${usage}`);
+    return false;
+  }
+
+  /**
+   * Report an error without leaking connection URLs, credentials or stack traces
+   * @protected
+   * @param {string} context - User-facing operation name
+   * @param {*} error - Caught error
+   */
+  reportError(context, error) {
+    this.error(formatError(error, context));
+    logDevDetails(error);
   }
 
   /**
@@ -143,12 +192,21 @@ export class BaseCommand {
    * @returns {Object|null} Parsed object or null
    */
   parseJSON(str) {
+    let parsed;
+
     try {
-      return JSON.parse(str);
+      parsed = JSON.parse(str);
     } catch {
       this.error('Invalid JSON format');
       return null;
     }
+
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      this.error('Expected a JSON object');
+      return null;
+    }
+
+    return parsed;
   }
 
   /**

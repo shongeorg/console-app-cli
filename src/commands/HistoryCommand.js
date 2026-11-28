@@ -25,7 +25,15 @@ export class HistoryCommand extends BaseCommand {
   }
 
   async execute(arg) {
-    if (arg === 'clear') {
+    const action = String(arg ?? '').trim();
+
+    if (action && action !== 'clear') {
+      this.error(`Unknown history action: ${action}`);
+      console.log(`Usage: ${HistoryCommand.usage}`);
+      return;
+    }
+
+    if (action === 'clear') {
       const confirmed = await confirm('Clear all command history?', false);
       
       if (!confirmed) {
