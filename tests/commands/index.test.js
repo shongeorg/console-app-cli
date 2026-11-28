@@ -13,6 +13,25 @@ import { UpdateNoteCommand } from '../../src/commands/UpdateNoteCommand.js';
 import { ArchiveNoteCommand } from '../../src/commands/ArchiveNoteCommand.js';
 import { SearchNotesCommand } from '../../src/commands/SearchNotesCommand.js';
 import { StatsCommand } from '../../src/commands/StatsCommand.js';
+import { NoteService } from '../../src/services/NoteService.js';
+import { CategoryService } from '../../src/services/CategoryService.js';
+
+const READ_STUBS = [
+  [NoteService, 'findAll', async () => []],
+  [NoteService, 'getStats', async () => ({ total: 0, archived: 0, active: 0, byCategory: {} })],
+  [CategoryService, 'getWithNotesCount', async () => []],
+];
+
+/** Keep command smoke tests isolated from the database. */
+async function withStubbedReads(run) {
+  const originals = READ_STUBS.map(([target, key]) => [target, key, target[key]]);
+  for (const [target, key, value] of READ_STUBS) target[key] = value;
+  try {
+    return await run();
+  } finally {
+    for (const [target, key, value] of originals) target[key] = value;
+  }
+}
 
 test('commands registry', async () => {
   await test('should have registered commands', () => {
@@ -103,7 +122,7 @@ test('CategoriesCommand', async () => {
   await test('should execute without errors', async () => {
     const command = new CategoriesCommand();
     await assert.doesNotReject(async () => {
-      await command.execute();
+      await withStubbedReads(() => command.execute());
     });
   });
 });
@@ -118,7 +137,7 @@ test('NotesCommand', async () => {
   await test('should execute without errors', async () => {
     const command = new NotesCommand();
     await assert.doesNotReject(async () => {
-      await command.execute();
+      await withStubbedReads(() => command.execute());
     });
   });
 });
@@ -225,7 +244,7 @@ test('StatsCommand', async () => {
   await test('should execute without errors', async () => {
     const command = new StatsCommand();
     await assert.doesNotReject(async () => {
-      await command.execute();
+      await withStubbedReads(() => command.execute());
     });
   });
 });

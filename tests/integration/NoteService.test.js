@@ -2,7 +2,6 @@ import { test } from 'node:test';
 import assert from 'node:assert';
 import { NoteService } from '../../src/services/NoteService.js';
 import { CategoryService } from '../../src/services/CategoryService.js';
-import { disconnectPrisma } from '../../src/lib/prisma.js';
 
 // Helper to create test data
 async function createTestCategory() {
@@ -19,11 +18,6 @@ async function createTestNote(categoryId) {
 }
 
 test('NoteService', async () => {
-  // Cleanup after all tests
-  test.after(async () => {
-    await disconnectPrisma();
-  });
-
   await test('create - should create a note', async () => {
     const category = await createTestCategory();
     const note = await NoteService.create({

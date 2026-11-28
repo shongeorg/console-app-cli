@@ -2,14 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert';
 import { CategoryService } from '../../src/services/CategoryService.js';
 import { NoteService } from '../../src/services/NoteService.js';
-import { disconnectPrisma } from '../../src/lib/prisma.js';
 
 test('CategoryService', async () => {
-  // Cleanup after all tests
-  test.after(async () => {
-    await disconnectPrisma();
-  });
-
   await test('create - should create a category', async () => {
     const name = `Test Category ${Date.now()}`;
     const category = await CategoryService.create(name);

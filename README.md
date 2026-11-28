@@ -90,11 +90,25 @@ npm run dev
 npm test
 ```
 
+Юніт-тести (команди з підміняними сервісами, утиліти, конфіг) лежать у `tests/`,
+а інтеграційні з реальною БД — окремо в `tests/integration/`. Їх можна запускати
+окремо:
+
+```powershell
+npm run test:unit
+npm run test:integration
+```
+
+Інтеграційні тести вимагають валідного `TEST_DATABASE_URL` (локальний хост і назва
+бази з `test`); без нього раннер зупиняється, не торкаючись `DATABASE_URL`.
 Окремі файли можна передати як аргументи:
 
 ```powershell
-npm run test:file -- tests/services/NoteService.test.js
+npm run test:file -- tests/integration/NoteService.test.js
 ```
+
+Prisma-з'єднання закривається централізовано після всього прогону — окремі тести
+його не закривають.
 
 ### 9. Зупинка бази (без видалення даних)
 
@@ -137,7 +151,7 @@ docker compose exec db pg_isready -U consoleapp -d consoleapp_dev
 - `src/services/` — доступ до даних через Prisma.
 - `src/lib/` — конфігурація та синглтон PrismaClient.
 - `prisma/` — схема, єдина початкова міграція, seeds.
-- `tests/` — тести (юніт- і інтеграційні в одному раннері).
+- `tests/` — юніт-тести; `tests/integration/` — тести з реальною тестовою БД.
 - `AGENT_TASKS.md` / `AGENT_PROGRESS.md` — специфікація та прогрес агентської роботи.
 
 ## Seeds

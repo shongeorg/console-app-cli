@@ -7,6 +7,8 @@
   "scripts": {
     "test": "node tests/run.js",
     "test:file": "node tests/run.js",
+    "test:unit": "node tests/run.js --unit",
+    "test:integration": "node tests/run.js --integration",
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
     "seeds": "node ./prisma/seeds.js",

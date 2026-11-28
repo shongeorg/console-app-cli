@@ -1,12 +1,15 @@
-import { test, run } from 'node:test';
-import assert from 'node:assert';
+import { run, after } from 'node:test';
 import { glob } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { loadEnv, validateDatabaseUrl } from '../src/lib/config.js';
+import { disconnectPrisma } from '../src/lib/prisma.js';
 
 /**
- * Simple test runner using node:test
- * Runs all .test.js files in tests/ directory
+ * Simple test runner using node:test.
+ *
+ * Unit tests live anywhere under tests/ except tests/integration/.
+ * Integration tests use a real PostgreSQL database and live in
+ * tests/integration/. They never run against an arbitrary DATABASE_URL.
  */
 
 const ANSI = {
@@ -18,15 +21,32 @@ const ANSI = {
   bold: '\x1b[1m',
 };
 
+const SUITE_FLAGS = ['--unit', '--integration'];
+const args = process.argv.slice(2);
+const suite = args.find(arg => SUITE_FLAGS.includes(arg))?.slice(2) || 'all';
+const requestedFiles = args.filter(arg => !SUITE_FLAGS.includes(arg));
+
+function isIntegrationFile(file) {
+  return file.replace(/\\/g, '/').startsWith('tests/integration/');
+}
+
 /**
- * Use the dedicated test database when one is configured. The URL is validated
- * first so a test run can never target an unknown or production database.
+ * Use the dedicated test database when integration tests are about to run.
+ * The URL is validated first so a run can never target an unknown database.
  */
-function configureTestDatabase() {
+function configureTestDatabase(required) {
   const env = { ...loadEnv(), ...process.env };
   const testUrl = env.TEST_DATABASE_URL;
 
-  if (!testUrl) return;
+  if (!testUrl) {
+    if (required) {
+      throw new Error(
+        'TEST_DATABASE_URL is required for integration tests. ' +
+        'Point it at a dedicated local test database.',
+      );
+    }
+    return;
+  }
 
   let parsed;
   try {
@@ -47,29 +67,34 @@ function configureTestDatabase() {
   process.env.DATABASE_URL = testUrl;
 }
 
-configureTestDatabase();
+const needsDatabase = requestedFiles.length > 0
+  ? requestedFiles.some(isIntegrationFile)
+  : suite !== 'unit';
 
-console.log(`${ANSI.bold}${ANSI.blue}Running tests...${ANSI.reset}\n`);
+configureTestDatabase(needsDatabase);
 
-// Get test files from command line or run all
-const testFiles = process.argv.slice(2);
+// One shared cleanup for every run: no test file owns the Prisma lifecycle.
+after(async () => {
+  await disconnectPrisma();
+});
+
+console.log(`${ANSI.bold}${ANSI.blue}Running ${suite} tests...${ANSI.reset}\n`);
+
+async function collectFiles() {
+  if (requestedFiles.length > 0) return requestedFiles;
+
+  const files = [];
+  for await (const match of glob('tests/**/*.test.js')) {
+    const integration = isIntegrationFile(match);
+    if (suite === 'unit' && integration) continue;
+    if (suite === 'integration' && !integration) continue;
+    files.push(match);
+  }
+  return files;
+}
 
 async function runTests() {
-  let files;
-  
-  if (testFiles.length > 0) {
-    files = testFiles;
-  } else {
-    // Run all test files
-    files = [];
-    const patterns = ['tests/**/*.test.js'];
-    for (const pattern of patterns) {
-      const matches = await glob(pattern);
-      for await (const match of matches) {
-        files.push(match);
-      }
-    }
-  }
+  const files = await collectFiles();
 
   if (files.length === 0) {
     console.log(`${ANSI.yellow}No test files found${ANSI.reset}`);
@@ -78,7 +103,6 @@ async function runTests() {
 
   console.log(`${ANSI.bold}Test files:${ANSI.reset} ${files.length}\n`);
 
-  // Import all test files
   for (const file of files) {
     try {
       await import(`../${file}`);
@@ -88,7 +112,6 @@ async function runTests() {
     }
   }
 
-  // Run tests
   run();
 }
 
