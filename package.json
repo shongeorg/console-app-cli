@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "bun run --watch apps/api-gateway/src/index.ts",
     "api": "bun run apps/api-gateway/src/index.ts",
+    "cli": "bun run apps/cli/src/index.ts",
     "api:pgbouncer": "bun run apps/api-gateway/src/pgbouncer-replica.ts",
     "relay": "bun run apps/outbox-relay/src/index.ts",
     "analytics": "bun run apps/analytics-worker/src/index.ts",

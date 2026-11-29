@@ -103,6 +103,29 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:3000/transfers -Headers $he
 - Redis і DynamoDB ніколи не є джерелом істини для балансів.
 - Kafka delivery — at-least-once; споживачі ідемпотентні. End-to-end exactly-once не декларується.
 
+## Інтерактивний CLI (Bun)
+
+CLI з `main` переписаний на TypeScript і адаптований під цей проєкт. Він є **HTTP-клієнтом**
+лабораторного API й не створює власний PostgreSQL-пул. Допускаються тільки локальні адреси
+(`LAB_API_URL`, за замовчуванням `http://127.0.0.1:3000`).
+
+```powershell
+bun run cli              # інтерактивний REPL
+bun run cli help         # одноразова команда
+bun run cli health
+bun run cli ready
+bun run cli setup '{\"wallets\":2,\"seed\":777,\"openingBalanceMinor\":\"1000000\"}'
+bun run cli transfer '{\"sourceWalletId\":\"<id>\",\"destinationWalletId\":\"<id>\",\"amountMinor\":\"1250\",\"currency\":\"USD\"}'
+bun run cli tx <transferId>
+bun run cli posting <transferId>
+```
+
+У PowerShell подвійні лапки всередині JSON потрібно екранувати backslash, як у прикладах вище.
+
+Команди підтримують аліаси (`pay`, `send`, `tx`, `txs`, `wal`, `ca` тощо), історію в
+`~/.console-app-cli-history` (або `LAB_CLI_HISTORY_FILE`) і Tab-completion. Для transfers
+клієнт сам генерує `idempotency-key` і `x-correlation-id`, якщо їх не передано в JSON.
+
 ## Команди
 
 ```powershell

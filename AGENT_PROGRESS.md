@@ -196,6 +196,21 @@ most plausible explanation for the `3149ms → 1715ms` change is reduced CPU/IO/
 not a proven code fix. The dominant remaining tail is still pool acquisition and connection
 lease, with Redis adding a smaller but real tax.
 
+## Bun CLI for lab transactions
+
+The legacy interactive CLI from `main` was ported to TypeScript under `apps/cli` and adapted to
+this project. It is an HTTP client of the lab API (`LAB_API_URL`, local-only) and deliberately
+does **not** open a PostgreSQL pool. Commands: accounts/wallet reads, transfer submit/read/list,
+ledger posting/entries, analytics projection, fixture setup, health/ready/metrics, help/history,
+and aliases. JSON payloads are validated with the shared Zod contracts; the client generates
+`idempotency-key` and `x-correlation-id` when omitted. Supports one-shot mode
+(`bun run cli health`) and an interactive REPL with serialized command execution and
+Tab-completion.
+
+Verified: `bun run cli health`, `setup`, `transfer` (repeat with the same idempotency key returned
+the same `trx_65ab0d89-...`), `tx`, `posting`, `wallet`, `help`, and piped REPL input. Gates after
+the CLI addition: typecheck pass, lint pass, unit 20/20.
+
 ## Next task
 
 Run one confirmation experiment only: start the outbox relay (one factor) on the current commit
@@ -203,5 +218,5 @@ and rerun the unchanged official `100k`. If p95 regresses toward `~3150ms`, the 
 resource contention on this 2-core WSL2/Docker host, not the API code. If p95 stays near
 `1715ms`, the one-pool/clean-restart change is causal. Separately fix the reserved-connection
 lease defect (release before Redis invalidation) in its own experiment; do not mix it with pool
-size, SQL-shape or worker changes. Do not weaken profiles or thresholds. Keep `dev-bun` local:
-no merge into `main`, no push, and no further commit without an explicit request.
+size, SQL-shape or worker changes. Do not weaken profiles or thresholds. Keep all work on
+`dev-bun`; `origin/dev-bun` is pushed and `main` is untouched.
