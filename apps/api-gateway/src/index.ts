@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  closeRedis,
   createAccount,
   createFixtureWallets,
   getAccount,
@@ -14,7 +15,7 @@ import {
   loadSetupSchema,
   transferQuerySchema,
 } from "@lab/contracts";
-import { sqlClient } from "@lab/database";
+import { getApiSql } from "@lab/database/bun-client";
 import { getPosting, getWalletEntries } from "@lab/ledger";
 import { createLogger, metrics, registry } from "@lab/observability";
 import { DomainError, ValidationError } from "@lab/shared";
@@ -117,7 +118,7 @@ export const app = new Elysia()
   })
   .get("/health", () => ({ ok: true, service: "api-gateway" }))
   .get("/ready", async () => {
-    await sqlClient`select 1`;
+    await getApiSql().unsafe("select 1");
     return { ok: true, database: true };
   })
   .get("/metrics", async ({ set }) => {
@@ -179,8 +180,7 @@ if (import.meta.main) {
 }
 
 export async function closeApi(): Promise<void> {
-  await closeTransferSql();
-  await sqlClient.end({ timeout: 5 });
+  await Promise.all([closeTransferSql(), closeRedis()]);
 }
 
 export type ApiApp = typeof app;

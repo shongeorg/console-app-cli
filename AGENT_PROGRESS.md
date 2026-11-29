@@ -29,6 +29,7 @@ API-репліки + PgBouncer завершена: 20/20 валідних клі
 - `package.json`, `bun.lock`, `bunfig.toml`, `tsconfig.json`, `biome.json` — Bun workspace, pinned dependencies, strict TS, test coverage.
 - `docker-compose.yml`, `infra/prometheus/`, `infra/grafana/`, `infra/pgbouncer/`, `infra/nginx/` — Postgres, Redis, Kafka KRaft, DynamoDB Local, Prometheus, Grafana, PgBouncer, Nginx, k6 profile.
 - `packages/config`, `packages/shared`, `packages/contracts`, `packages/observability`, `packages/database`, `packages/messaging`, `packages/accounts`, `packages/ledger`, `packages/transfers`, `packages/outbox`, `packages/analytics` — core services. `packages/transfers/src/sql-runtime.ts` is the Bun.sql write path; `submitTransferDrizzle` remains for benchmark comparison only.
+- `packages/database/src/bun-client.ts` — lazy singleton Bun.SQL pool for the API process (`application_name=lab_api_bun`). Drizzle runtime code is exposed through separate subpaths (`@lab/accounts/drizzle`, `@lab/ledger/drizzle`, `@lab/transfers/drizzle`, `@lab/database/dynamodb`) so API imports do not initialize postgres.js.
 - `apps/api-gateway`, `apps/outbox-relay`, `apps/analytics-worker`, `apps/notification-stream`, `apps/load-generator` — runtime processes and load/fan-out tooling.
 - `load/k6/transfers.js` — k6 profiles with machine-readable `handleSummary()` JSON.
 - `benchmarks/` — A/B/C harness with acquire/RTT/SQL/tx timing, Postgres diagnostics, PgBouncer stats,
@@ -136,11 +137,36 @@ Full report: `artifacts/benchmarks-matrix1/REPORT.md`.
   pool queue. `pg_stat_statements` is reported as system-wide SQL time, not per-operation DB time.
 - Each report stores git commit SHA, Bun version, runId, pool limits and full configuration.
 
+## API runtime now uses exactly one Bun.SQL pool (verified)
+
+- One API process now owns one PostgreSQL pool: the lazy singleton in
+  `packages/database/src/bun-client.ts`, capped by `LAB_DB_POOL_MAX=80` and tagged with
+  `application_name=lab_api_bun`. Outbox relay, analytics/rebuild and other services keep
+  their own postgres.js pools; "one pool" means one pool per API process.
+- API runtime call sites migrated to Bun.SQL: account create/read, wallet read, ledger reads,
+  transfer read/list, `/load/setup`, and `/ready`. Drizzle comparator code moved behind
+  `@lab/accounts/drizzle`, `@lab/ledger/drizzle`, `@lab/transfers/drizzle`; analytics now
+  imports `@lab/database/dynamodb` instead of the root package. The API no longer imports
+  `@lab/database` root, `sqlClient`, `drizzle-orm`, or `postgres(...)`.
+- Static proof: `bun build apps/api-gateway/src/index.ts --target=bun --bundle` contains one
+  `new Bun.SQL(...)` and no `postgres(` or `drizzle(` constructor.
+- Runtime proof: the restarted 3101 replica (PID 10612) held 80 established host TCP
+  connections to PostgreSQL, while `pg_stat_activity` showed 80 `lab_api_bun` client backends
+  for it and 80 unnamed backends for the older 3000 replica. No API-owned postgres.js backend
+  was present.
+- Gates after the refactor: typecheck pass, lint pass, unit 15/15, integration core 5/5,
+  equivalence 21/21, manual endpoint check pass for health/ready/metrics/accounts/wallets/
+  transfers/ledger/analytics/load-setup, and `load:smoke` 100/100 with all thresholds passed
+  (`artifacts/load/smoke-2026-11-29T13-47-46-539Z.json`). The first smoke attempt exposed a
+  fixture-insert placeholder mismatch; it was fixed before the passing rerun.
+
 ## Next task
 
 The full A/B/C → PgBouncer → Nginx + 3 API sequence is complete, and the official `load:100k`
 has been rerun once on the final Bun.sql runtime with unchanged thresholds. Residual p95 is
-`3149.6ms`; the next bottleneck check is one-factor only: read the new `pool_acquire` metric under
-the official profile, and separately inspect the outbox relay backlog (pending rows ~73783,
-publish ~63.6/s vs write ~135/s, Kafka lag ~11k). Do not weaken profiles or thresholds. Keep
-`dev-bun` local: no merge into `main` and no push without an explicit request.
+`3149.6ms`; no `load:100k` rerun has been attempted after the one-pool refactor. The separate
+connection-lease defect (reserved connection held during Redis invalidation) is still open and
+must be changed in its own controlled experiment, not mixed with pool size or query changes.
+The outbox relay backlog remains a separate candidate (pending rows ~73783, publish ~63.6/s
+vs write ~135/s, Kafka lag ~11k). Do not weaken profiles or thresholds. Keep `dev-bun` local:
+no merge into `main`, no push, and no commit without an explicit request.

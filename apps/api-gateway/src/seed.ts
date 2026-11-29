@@ -1,6 +1,5 @@
 import { closeRedis, createAccount, createFixtureWallets } from "@lab/accounts";
 import { env } from "@lab/config";
-import { closeDatabase } from "@lab/database";
 import { createLogger } from "@lab/observability";
 import { closeTransferSql, submitTransfer } from "@lab/transfers";
 
@@ -34,6 +33,4 @@ log.info(
   "seed complete",
 );
 
-await closeRedis();
-await closeTransferSql();
-await closeDatabase();
+await Promise.all([closeRedis(), closeTransferSql()]);

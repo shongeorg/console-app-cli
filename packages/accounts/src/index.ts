@@ -1,17 +1,9 @@
 import { env } from "@lab/config";
 import type { AccountCreatedEvent, CreateAccountRequest, Currency } from "@lab/contracts";
-import {
-  accounts,
-  type Database,
-  type DbLike,
-  db as defaultDb,
-  type Transaction,
-  wallets,
-} from "@lab/database";
+import { EVENT_TOPICS } from "@lab/contracts";
+import { getApiSql, iso, queryApi, queryFactory, type SqlQuery } from "@lab/database/bun-client";
 import { createLogger } from "@lab/observability";
-import { insertOutboxEvent } from "@lab/outbox";
 import { formatMinor, NotFoundError, newId, nonNegativeMinor, parseMinor } from "@lab/shared";
-import { eq, sql } from "drizzle-orm";
 import { createClient, type RedisClientType } from "redis";
 
 const log = createLogger("accounts");
@@ -53,79 +45,107 @@ export type WalletView = {
   version: number;
 };
 
-function accountView(row: typeof accounts.$inferSelect): AccountView {
+function accountView(row: Record<string, unknown>): AccountView {
   return {
-    id: row.id,
-    customerId: row.customerId,
-    currency: row.currency,
-    status: row.status,
-    createdAt: row.createdAt.toISOString(),
+    id: String(row.id),
+    customerId: String(row.customer_id),
+    currency: String(row.currency) as Currency,
+    status: String(row.status),
+    createdAt: iso(row.created_at),
   };
 }
 
-function walletView(row: typeof wallets.$inferSelect): WalletView {
+function walletView(row: Record<string, unknown>): WalletView {
   return {
-    id: row.id,
-    accountId: row.accountId,
-    currency: row.currency,
-    balanceMinor: formatMinor(row.balanceMinor),
-    version: row.version,
+    id: String(row.id),
+    accountId: String(row.account_id),
+    currency: String(row.currency) as Currency,
+    balanceMinor: formatMinor(BigInt(String(row.balance_minor))),
+    version: Number(row.version),
   };
+}
+
+async function begin(queryFn: SqlQuery): Promise<void> {
+  await queryFn("begin");
+}
+
+async function commit(queryFn: SqlQuery): Promise<void> {
+  await queryFn("commit");
+}
+
+async function rollback(queryFn: SqlQuery): Promise<void> {
+  await queryFn("rollback").catch(() => undefined);
 }
 
 export async function createAccount(
   request: CreateAccountRequest,
   correlationId: string,
-  database: Database = defaultDb,
 ): Promise<{ account: AccountView; wallet: WalletView }> {
   const openingBalance = nonNegativeMinor(request.initialBalanceMinor);
   const accountId = newId("acct");
   const walletId = newId("wal");
+  const reserved = await getApiSql().reserve();
+  const txQuery = queryFactory(reserved as never);
 
-  return database.transaction(async (tx) => {
-    const [account] = await tx
-      .insert(accounts)
-      .values({
-        id: accountId,
-        customerId: request.customerId,
-        currency: request.currency,
-      })
-      .returning();
-    const [wallet] = await tx
-      .insert(wallets)
-      .values({
-        id: walletId,
+  try {
+    await begin(txQuery);
+    try {
+      const [account] = await txQuery(
+        `insert into accounts.accounts (id, customer_id, currency)
+         values ($1, $2, $3)
+         returning *`,
+        [accountId, request.customerId, request.currency],
+      );
+      const [wallet] = await txQuery(
+        `insert into accounts.wallets (id, account_id, currency, balance_minor)
+         values ($1, $2, $3, $4::bigint)
+         returning *`,
+        [walletId, accountId, request.currency, openingBalance.toString()],
+      );
+      if (!account || !wallet) throw new Error("account creation failed");
+
+      const event: AccountCreatedEvent = {
+        eventId: newId("evt"),
+        eventType: "account.created.v1",
+        version: 1,
+        occurredAt: new Date().toISOString(),
+        correlationId,
         accountId,
+        walletId,
         currency: request.currency,
-        balanceMinor: openingBalance,
-      })
-      .returning();
-    if (!account || !wallet) throw new Error("account creation failed");
+      };
+      await txQuery(
+        `insert into accounts.outbox
+           (id, aggregate_id, event_type, topic, payload, created_at)
+         values ($1, $2, $3, $4, $5::jsonb, now())`,
+        [
+          newId("outbox"),
+          event.accountId,
+          event.eventType,
+          EVENT_TOPICS[event.eventType],
+          JSON.stringify(event),
+        ],
+      );
 
-    const event: AccountCreatedEvent = {
-      eventId: newId("evt"),
-      eventType: "account.created.v1",
-      version: 1,
-      occurredAt: new Date().toISOString(),
-      correlationId,
-      accountId,
-      walletId,
-      currency: request.currency,
-    };
-    await insertOutboxEvent(tx, "accounts", event);
-
-    return { account: accountView(account), wallet: walletView(wallet) };
-  });
+      await commit(txQuery);
+      return { account: accountView(account), wallet: walletView(wallet) };
+    } catch (error) {
+      await rollback(txQuery);
+      throw error;
+    }
+  } finally {
+    reserved.release();
+  }
 }
 
-export async function getAccount(id: string, database: Database = defaultDb): Promise<AccountView> {
-  const [row] = await database.select().from(accounts).where(eq(accounts.id, id)).limit(1);
+export async function getAccount(id: string): Promise<AccountView> {
+  const [row] = await queryApi(`select * from accounts.accounts where id = $1 limit 1`, [id]);
   if (!row) throw new NotFoundError("Account");
   return accountView(row);
 }
 
-export async function getWallet(id: string, database: Database = defaultDb): Promise<WalletView> {
-  const [row] = await database.select().from(wallets).where(eq(wallets.id, id)).limit(1);
+export async function getWallet(id: string): Promise<WalletView> {
+  const [row] = await queryApi(`select * from accounts.wallets where id = $1 limit 1`, [id]);
   if (!row) throw new NotFoundError("Wallet");
   return walletView(row);
 }
@@ -160,75 +180,74 @@ export async function invalidateWallet(id: string): Promise<void> {
   if (redis) await redis.del(`wallet:${id}`).catch(() => null);
 }
 
-export async function lockWallet(
-  tx: Transaction,
-  id: string,
-): Promise<typeof wallets.$inferSelect> {
-  const [row] = await tx.select().from(wallets).where(eq(wallets.id, id)).limit(1).for("update");
-  if (!row) throw new NotFoundError("Wallet");
-  return row;
-}
-
-export async function adjustBalance(
-  tx: Transaction,
-  id: string,
-  deltaMinor: bigint,
-): Promise<void> {
-  await tx
-    .update(wallets)
-    .set({
-      balanceMinor: sql`${wallets.balanceMinor} + ${deltaMinor.toString()}::bigint`,
-      version: sql`${wallets.version} + 1`,
-      updatedAt: new Date(),
-    })
-    .where(eq(wallets.id, id));
+function multiValues(rows: number, casts: string[], start = 1): string {
+  return Array.from(
+    { length: rows },
+    (_, rowIndex) =>
+      `(${casts
+        .map((cast, columnIndex) => `$${start + rowIndex * casts.length + columnIndex}${cast}`)
+        .join(", ")})`,
+  ).join(", ");
 }
 
 export async function createFixtureWallets(
   count: number,
   seed: number,
   openingBalanceMinor: string,
-  database: Database = defaultDb,
 ): Promise<string[]> {
-  const opening = nonNegativeMinor(openingBalanceMinor);
+  const opening = nonNegativeMinor(openingBalanceMinor).toString();
   const ids: string[] = [];
-
-  // Multi-row inserts keep setup fast enough for the 8k-wallet 100k profile.
   const chunkSize = 500;
-  await database.transaction(async (tx) => {
-    for (let start = 0; start < count; start += chunkSize) {
-      const chunk = Array.from({ length: Math.min(chunkSize, count - start) }, (_, offset) => {
-        const index = start + offset;
-        return {
-          accountId: `acct_fixture_${seed}_${index}`,
-          walletId: `wal_fixture_${seed}_${index}`,
-          customerId: `synthetic-${seed}-${index}`,
-        };
-      });
-      await tx
-        .insert(accounts)
-        .values(
-          chunk.map((item) => ({
-            id: item.accountId,
-            customerId: item.customerId,
-            currency: "USD" as const,
-          })),
-        )
-        .onConflictDoNothing();
-      await tx
-        .insert(wallets)
-        .values(
-          chunk.map((item) => ({
-            id: item.walletId,
-            accountId: item.accountId,
-            currency: "USD" as const,
-            balanceMinor: opening,
-          })),
-        )
-        .onConflictDoNothing();
-      ids.push(...chunk.map((item) => item.walletId));
+  const reserved = await getApiSql().reserve();
+  const txQuery = queryFactory(reserved as never);
+
+  try {
+    await begin(txQuery);
+    try {
+      for (let start = 0; start < count; start += chunkSize) {
+        const chunk = Array.from({ length: Math.min(chunkSize, count - start) }, (_, offset) => {
+          const index = start + offset;
+          return {
+            accountId: `acct_fixture_${seed}_${index}`,
+            walletId: `wal_fixture_${seed}_${index}`,
+            customerId: `synthetic-${seed}-${index}`,
+          };
+        });
+
+        const accountValues: string[] = [];
+        const accountParams: string[] = [];
+        for (const item of chunk) {
+          accountValues.push(`($${accountParams.length + 1}, $${accountParams.length + 2}, 'USD')`);
+          accountParams.push(item.accountId, item.customerId);
+        }
+        await txQuery(
+          `insert into accounts.accounts (id, customer_id, currency)
+           values ${accountValues.join(", ")}
+           on conflict do nothing`,
+          accountParams,
+        );
+
+        const walletParams: string[] = [];
+        for (const item of chunk) {
+          walletParams.push(item.walletId, item.accountId, "USD", opening);
+        }
+        await txQuery(
+          `insert into accounts.wallets (id, account_id, currency, balance_minor)
+           values ${multiValues(chunk.length, ["", "", "", "::bigint"])}
+           on conflict do nothing`,
+          walletParams,
+        );
+
+        ids.push(...chunk.map((item) => item.walletId));
+      }
+      await commit(txQuery);
+    } catch (error) {
+      await rollback(txQuery);
+      throw error;
     }
-  });
+  } finally {
+    reserved.release();
+  }
 
   for (let start = 0; start < ids.length; start += chunkSize) {
     await Promise.all(ids.slice(start, start + chunkSize).map((id) => invalidateWallet(id)));
@@ -244,8 +263,7 @@ export function isActiveAccount(status: string): boolean {
   return status === "active";
 }
 
-export function balanceOf(row: typeof wallets.$inferSelect): bigint {
-  return parseMinor(row.balanceMinor);
+export function balanceOf(row: { balanceMinor?: unknown; balance_minor?: unknown }): bigint {
+  const value = row.balanceMinor ?? row.balance_minor;
+  return parseMinor(value);
 }
-
-export type AccountsDb = DbLike;

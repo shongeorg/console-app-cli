@@ -2,7 +2,7 @@ import { sql as drizzleSql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { invalidateWallet } from "@lab/accounts";
 import { createSqlClient, schema, type Database } from "@lab/database";
-import { submitTransferDrizzle } from "@lab/transfers";
+import { submitTransferDrizzle } from "@lab/transfers/drizzle";
 import { CURRENCY, type CallInput, type Variant, type VariantResult } from "../common";
 
 function patchUnsafe(reserved: any, onQuery: (ms: number) => void): void {

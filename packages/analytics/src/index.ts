@@ -2,7 +2,7 @@ import { ConditionalCheckFailedException } from "@aws-sdk/client-dynamodb";
 import { QueryCommand, type QueryCommandInput, TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
 import { env } from "@lab/config";
 import type { DomainEvent } from "@lab/contracts";
-import { dynamo } from "@lab/database";
+import { dynamo } from "@lab/database/dynamodb";
 import { metrics } from "@lab/observability";
 import { formatMinor } from "@lab/shared";
 

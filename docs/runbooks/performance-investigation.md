@@ -238,9 +238,11 @@ or PostgreSQL internals beyond these experiments.
 The runtime write path stays on the consolidated Bun.sql implementation in
 `packages/transfers/src/sql-runtime.ts`: it has the lowest or tied-lowest p95 at `max c=100` in both
 direct and PgBouncer stages, the best PgBouncer throughput at `max c=200`, and the real HTTP stage
-passes every correctness and pool-isolation gate. Drizzle remains only for schema, migrations and
-read models. PgBouncer and the three API replicas remain as the lab topology/connection boundary,
-not as the cause of the p95 improvement.
+passes every correctness and pool-isolation gate. The API process now uses exactly one Bun.SQL pool
+for all runtime SQL, including account/wallet/ledger/transfer reads and `/load/setup`; Drizzle stays
+for schema, migrations, benchmark comparison, and the separate relay/analytics processes.
+PgBouncer and the three API replicas remain as the lab topology/connection boundary, not as the
+cause of the p95 improvement.
 
 ## Official `load:100k` rerun on Bun.sql
 
@@ -269,3 +271,14 @@ with publish rate ~63.6/s against a write rate of ~135/s. These are observations
 cause.
 
 No threshold or profile was changed. No merge into `main` or push of `dev-bun` was performed.
+
+## One-pool API runtime check
+
+The API dependency graph was split so runtime modules use `@lab/database/bun-client` and Drizzle
+code lives under dedicated subpaths. A bundled API entrypoint contains one `new Bun.SQL(...)` and
+no postgres.js/Drizzle constructors. After restarting only the 3101 replica, `pg_stat_activity`
+showed 80 `lab_api_bun` client backends for that replica alongside 80 unnamed backends for the
+older 3000 replica, with no API-owned postgres.js backend. Gates passed: typecheck, lint, unit
+15/15, integration core 5/5, equivalence 21/21, manual endpoint checks, and fresh smoke
+100/100 with all thresholds passed. The separate reserved-connection-during-Redis-invalidation
+defect was intentionally left for its own controlled experiment.

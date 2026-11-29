@@ -1,6 +1,6 @@
 import { invalidateWallet } from "@lab/accounts";
-import { env } from "@lab/config";
 import { EVENT_TOPICS } from "@lab/contracts";
+import { getApiSql, queryFactory, type SqlRow } from "@lab/database/bun-client";
 import { metrics } from "@lab/observability";
 import {
   formatMinor,
@@ -11,23 +11,8 @@ import {
 } from "@lab/shared";
 import type { SubmitTransferInput, TransferView } from "./types";
 
-export const transferSql = new Bun.SQL(env.LAB_DATABASE_URL, {
-  max: env.LAB_DB_POOL_MAX,
-});
-
-export async function closeTransferSql(): Promise<void> {
-  await transferSql.close();
-}
-
-type Row = Record<string, unknown>;
+type Row = SqlRow;
 type Query = (text: string, values?: unknown[]) => Promise<Row[]>;
-type UnsafeClient = {
-  unsafe: (text: string, values?: unknown[]) => PromiseLike<unknown>;
-};
-
-function queryFactory(client: UnsafeClient): Query {
-  return async (text, values = []) => (await client.unsafe(text, values)) as Row[];
-}
 
 function iso(value: unknown): string {
   return value instanceof Date ? value.toISOString() : new Date(String(value)).toISOString();
@@ -127,11 +112,11 @@ export async function submitTransfer(input: SubmitTransferInput): Promise<Transf
     const transferId = newId("trx");
 
     const acquireStarted = performance.now();
-    const reserved = await transferSql.reserve();
+    const reserved = await getApiSql().reserve();
     const acquireSeconds = (performance.now() - acquireStarted) / 1000;
     metrics.dbConnectionWait.observe(acquireSeconds);
     metrics.transferStageDuration.observe({ stage: "pool_acquire" }, acquireSeconds);
-    const query = queryFactory(reserved as UnsafeClient);
+    const query = queryFactory(reserved as never);
     try {
       await query("begin");
       try {

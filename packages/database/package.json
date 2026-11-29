@@ -2,5 +2,11 @@
   "name": "@lab/database",
   "version": "0.1.0",
   "type": "module",
-  "exports": "./src/index.ts"
+  "exports": {
+    ".": "./src/index.ts",
+    "./bun-client": "./src/bun-client.ts",
+    "./client": "./src/client.ts",
+    "./dynamodb": "./src/dynamodb.ts",
+    "./schema": "./src/schema/index.ts"
+  }
 }

@@ -179,3 +179,75 @@
 ## Попередні цифри c=1 — не висновок
 
 Поточні значення не є фінальним порівнянням: мало cell reports, лише concurrency=1, а instrumentation має overhead. Не змінювати драйвер, SQL, pool size або Docker/Postgres limits за цими п'ятьма звітами. Дочекатися всіх 60 cells, перевірити кожен invariant і pool isolation, після чого агрегувати дві ротації окремо для кожного mode/concurrency.
+
+# Pool architecture review — 2026-11-29 15:27:42 +02:00
+
+## Короткий висновок
+
+Так, API gateway можна і бажано привести до одного PostgreSQL runtime pool — Bun.SQL. Але зараз просто видалити postgres.js pool не можна: API досі виконує частину CRUD/read/setup операцій через Drizzle. Потрібен повний аудит і перенесення цих call sites на Bun.SQL перед видаленням другого pool.
+
+## Чому в одному API процесі створюються два pools
+
+1. packages/transfers/src/sql-runtime.ts створює transferSql = new Bun.SQL(...). Це hot transfer path.
+2. packages/database/src/client.ts створює sqlClient = postgres(...) з max: LAB_DB_POOL_MAX, а потім db = drizzle(sqlClient, { schema }).
+3. packages/database/src/index.ts re-export-ить ./client. Імпорт runtime exports з @lab/database ініціалізує цей postgres.js client.
+4. API імпортує обидва шляхи, тому в одному процесі існують два незалежні пули, кожен зі своїм max.
+
+Це не один спільний пул із двома API. Bun.SQL та postgres.js — різні клієнти/пули. Їх не можна вважати одним пулом або ділити між ними один connection slot.
+
+## Де API досі залежить від Drizzle/postgres.js
+
+Перевірені runtime call sites:
+
+- apps/api-gateway/src/index.ts: імпортує sqlClient для /ready та закриття в closeApi().
+- packages/accounts/src/index.ts: createAccount, getAccount, getWallet, createFixtureWallets використовують Drizzle Database/defaultDb. API викликає createAccount/getAccount/getWalletCached/createFixtureWallets.
+- packages/ledger/src/index.ts: getPosting і getWalletEntries використовують Drizzle defaultDb; API експонує обидва read endpoints.
+- packages/transfers/src/index.ts: getTransfer і listTransfers використовують Drizzle defaultDb; API експонує ці endpoints. Важливо: імпорт root module @lab/transfers також імпортує Drizzle dependencies та @lab/database, навіть коли API викликає Bun.SQL submitTransfer.
+- packages/outbox/src/index.ts: Drizzle-based outbox helpers використовуються при створенні account та в outbox-relay.
+- apps/outbox-relay/src/index.ts: окремий процес, Drizzle/postgres.js потрібен для claim/mark published/failed.
+- apps/analytics-worker/src/index.ts: імпортує closeDatabase; rebuild path використовує Drizzle. Це окремий процес, не другий pool усередині API.
+
+Отже, другий pool у API не є випадковим зайвим import: він обслуговує чинні account/read/ledger/transfer/setup операції, а не лише міграції.
+
+## Рекомендована цільова архітектура
+
+Для API gateway:
+- Один Bun.SQL pool.
+- Перенести account create/read, wallet read, ledger read, transfer read/list, fixture setup і readiness query на Bun.SQL.
+- Перевести @lab/accounts, @lab/ledger, @lab/transfers runtime API на Bun.SQL або розділити модулі так, щоб API не імпортував Drizzle runtime entrypoints.
+- Винести Drizzle schema/types та drizzle-kit migrations у модулі, які не створюють postgres.js runtime client при імпорті.
+- Після міграції прибрати sqlClient з API, postgres/Drizzle runtime imports із API dependency graph та sqlClient.end() із closeApi().
+- closeApi() має закривати єдиний Bun.SQL pool і Redis та інші ресурси API.
+
+Для інших процесів:
+- Outbox relay може поки залишатися на одному postgres.js/Drizzle pool у своєму процесі.
+- Analytics/rebuild може мати власний postgres.js pool у своєму процесі.
+- Seed/migrations можуть використовувати окреме короткоживуче з'єднання, яке гарантовано закривається після виконання.
+- Connection budget рахувати окремо по процесах та репліках. Мета «один pool» означає один PostgreSQL pool на API process, а не один глобальний pool на весь distributed system.
+
+Альтернатива — залишити postgres.js як єдиний API pool і переписати transfer hot path на нього. Це суперечить поточному напрямку оптимізації Bun.SQL і потребує окремого benchmark; не робити цього без вимірювань.
+
+## Окремий lifecycle defect у Bun.SQL transfer path
+
+У packages/transfers/src/sql-runtime.ts після COMMIT виконується invalidateWallet(source) та invalidateWallet(destination), а reserved.release() викликається лише в зовнішньому finally. Отже, reserved PostgreSQL connection утримується під час Redis invalidation.
+
+Потрібно звільняти reserved connection одразу після завершення COMMIT/ROLLBACK і до Redis invalidation. Це окремий контрольований фікс; не поєднувати його з pool-size чи SQL query changes в одному експерименті.
+
+## Послідовність робіт для агента
+
+1. Не видаляти postgres.js pool зараз.
+2. Додати явний inventory усіх API runtime SQL call sites, з тестами для кожного endpoint.
+3. Перенести account/read/ledger/transfer/setup/ready операції на Bun.SQL. Зберегти SQL semantics, error mapping, transactions, cache behavior та response contracts.
+4. Розділити runtime modules від schema/type/migration modules, щоб простий import schema не ініціалізував postgres.js pool.
+5. Переконатися, що API process створює рівно один PostgreSQL pool. Перевірити через instrumentation та pg_stat_activity/application_name, не лише grep.
+6. Окремо виправити connection lease: release до Redis invalidation.
+7. Run typecheck, lint, unit, integration, endpoint E2E, concurrency/idempotency tests.
+8. Fresh smoke, потім контрольований 100k лише після проходження гейтів. Порівняти однаковий commit/config і перевірити p50/p95/p99, throughput, pool acquire, pool lease, transaction та Redis.
+9. Не міняти max pool size, PgBouncer, API replicas або Postgres limits у тому самому експерименті.
+10. Не робити commit/merge/push без окремого дозволу.
+
+## Таймінг і межі доказів
+
+Час фіксації цього аудиту: 2026-11-29 15:27:42, часовий пояс Europe/Kyiv (UTC+02:00).
+
+Це статичний аудит поточного коду та імпортів, а не новий performance run. Він доводить наявність двох незалежних pool constructors у runtime dependency graph API та конкретні Drizzle call sites. Він не доводить, що саме подвійний pool є root cause p95=3150ms. Так само попередня метрика pool_acquire сама по собі не розрізняє чергу в пулі й connection establishment.
