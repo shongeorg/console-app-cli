@@ -1,6 +1,7 @@
 import type { User } from "../types";
 
 const TOKEN_KEY = "finflow.accessToken";
+const REFRESH_TOKEN_KEY = "finflow.refreshToken";
 const USER_KEY = "finflow.user";
 const ORGANIZATION_KEY = "finflow.organizationId";
 
@@ -27,6 +28,14 @@ export function getToken(): string {
 
 export function setToken(token: string): void {
   write(TOKEN_KEY, token);
+}
+
+export function getRefreshToken(): string {
+  return read(REFRESH_TOKEN_KEY);
+}
+
+export function setRefreshToken(token: string): void {
+  write(REFRESH_TOKEN_KEY, token);
 }
 
 export function getUser(): User | null {

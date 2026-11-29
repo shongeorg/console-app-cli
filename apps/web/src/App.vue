@@ -28,6 +28,7 @@ import type {
   ServiceInfo,
   ServicesResult,
   Transaction,
+  User,
 } from "./types";
 
 type BusyKey =
@@ -223,6 +224,11 @@ async function handleAuth(payload: AuthPayload): Promise<void> {
     const path = payload.mode === "login" ? "/auth/login" : "/auth/register";
     const result = await api.post<AuthResult>(path, payload.values);
     session.signIn(result.data);
+    if (!result.data.user) {
+      // Login rotates tokens without embedding the user profile.
+      const profile = await api.get<User>("/auth/me");
+      session.setUser(profile.data);
+    }
     notify(payload.mode === "login" ? "Вхід виконано." : "Обліковий запис створено.", "success");
   } catch (error) {
     notify(errorMessage(error), "error");

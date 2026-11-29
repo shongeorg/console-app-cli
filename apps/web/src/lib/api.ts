@@ -1,5 +1,5 @@
-import type { ApiMeta } from "../types";
-import { getToken } from "./storage";
+import type { ApiMeta, AuthTokens } from "../types";
+import { session } from "./session";
 
 const API_BASE = "/api/v1";
 
@@ -58,18 +58,100 @@ function isEnvelope(value: unknown): value is Envelope<unknown> {
   );
 }
 
+function readEnvelope(response: Response): Promise<Envelope<unknown>> {
+  return response.text().then((text) => {
+    let payload: unknown = null;
+    if (text) {
+      try {
+        payload = JSON.parse(text);
+      } catch {
+        payload = null;
+      }
+    }
+    if (!isEnvelope(payload)) {
+      throw new ApiError(
+        `Сервер повернув неочікувану відповідь (HTTP ${response.status}).`,
+        response.status,
+        "INVALID_RESPONSE",
+      );
+    }
+    return payload;
+  });
+}
+
+function requestIdOf(envelope: Envelope<unknown>): string | null {
+  const value = envelope.meta.requestId;
+  return typeof value === "string" ? value : null;
+}
+
+function isAuthEndpoint(path: string): boolean {
+  return (
+    path === "/auth/login" ||
+    path === "/auth/register" ||
+    path === "/auth/refresh" ||
+    path === "/auth/logout"
+  );
+}
+
+let refreshInFlight: Promise<string | null> | null = null;
+
+/** Single-flight refresh so parallel 401s share one token rotation. */
+async function refreshAccessToken(): Promise<string | null> {
+  if (refreshInFlight) return refreshInFlight;
+
+  const refreshToken = session.refreshToken.value;
+  if (!refreshToken) return null;
+
+  refreshInFlight = (async () => {
+    try {
+      const response = await fetch(`${API_BASE}/auth/refresh`, {
+        method: "POST",
+        headers: {
+          accept: "application/json",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ refreshToken }),
+        signal: AbortSignal.timeout(15_000),
+      });
+
+      const envelope = await readEnvelope(response);
+      if (!response.ok || envelope.success !== true) {
+        session.signOut();
+        return null;
+      }
+
+      const tokens = envelope.data as AuthTokens;
+      if (typeof tokens?.accessToken !== "string" || typeof tokens?.refreshToken !== "string") {
+        session.signOut();
+        return null;
+      }
+
+      session.applyTokens(tokens);
+      return tokens.accessToken;
+    } catch {
+      session.signOut();
+      return null;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+
+  return refreshInFlight;
+}
+
 async function request<T>(
   method: "GET" | "POST",
   path: string,
   body: unknown = undefined,
   options: RequestOptions = {},
+  retried = false,
 ): Promise<ApiResult<T>> {
   const base = options.root ? "" : API_BASE;
   const url = `${base}${buildPath(path, options.query)}`;
   const headers: Record<string, string> = { accept: "application/json" };
   if (body !== undefined) headers["content-type"] = "application/json";
 
-  const token = getToken();
+  const token = session.token.value;
   if (options.auth !== false && token) headers.authorization = `Bearer ${token}`;
 
   let response: Response;
@@ -91,31 +173,27 @@ async function request<T>(
     );
   }
 
-  const text = await response.text();
-  let payload: unknown = null;
-  if (text) {
-    try {
-      payload = JSON.parse(text);
-    } catch {
-      payload = null;
+  const envelope = await readEnvelope(response);
+  const requestId = requestIdOf(envelope);
+
+  if (envelope.success === false) {
+    const code = envelope.error.code || "UNKNOWN_ERROR";
+    const canRefresh =
+      !retried &&
+      options.auth !== false &&
+      !isAuthEndpoint(path) &&
+      response.status === 401 &&
+      code === "UNAUTHORIZED";
+
+    if (canRefresh) {
+      const nextToken = await refreshAccessToken();
+      if (nextToken) return request<T>(method, path, body, options, true);
     }
-  }
 
-  if (!isEnvelope(payload)) {
     throw new ApiError(
-      `Сервер повернув неочікувану відповідь (HTTP ${response.status}).`,
+      envelope.error.message || "Запит не виконано.",
       response.status,
-      "INVALID_RESPONSE",
-    );
-  }
-
-  const requestId = typeof payload.meta.requestId === "string" ? payload.meta.requestId : null;
-
-  if (payload.success === false) {
-    throw new ApiError(
-      payload.error.message || "Запит не виконано.",
-      response.status,
-      payload.error.code || "UNKNOWN_ERROR",
+      code,
       requestId,
     );
   }
@@ -129,7 +207,7 @@ async function request<T>(
     );
   }
 
-  return { data: payload.data as T, meta: payload.meta };
+  return { data: envelope.data as T, meta: envelope.meta };
 }
 
 export const api = {

@@ -111,6 +111,19 @@ describe.skipIf(!process.env.FINFLOW_E2E_BASE_URL)("FinFlow HTTP E2E", () => {
     const me = expectSuccess(await client.get<UserView>("/auth/me"));
     expect(me.id).toBe(registered.user.id);
 
+    expect(loggedIn.refreshToken).toBeTypeOf("string");
+    const refreshed = expectSuccess(
+      await client.post<{ accessToken: string; refreshToken: string; expiresIn: number }>(
+        "/auth/refresh",
+        { refreshToken: loggedIn.refreshToken as string },
+      ),
+    );
+    expect(refreshed.accessToken).toBeTypeOf("string");
+    expect(refreshed.refreshToken).toBeTypeOf("string");
+    client.setToken(refreshed.accessToken);
+    const meAfterRefresh = expectSuccess(await client.get<UserView>("/auth/me"));
+    expect(meAfterRefresh.id).toBe(me.id);
+
     // --- organization and ledger accounts -------------------------------
     const org = expectSuccess(
       await client.post<OrganizationView>("/organizations", {

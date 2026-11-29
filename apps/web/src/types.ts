@@ -11,9 +11,15 @@ export type User = {
   createdAt: string;
 };
 
-export type AuthResult = {
-  user: User;
+export type AuthTokens = {
   accessToken: string;
+  refreshToken: string;
+  expiresIn: number;
+};
+
+export type AuthResult = AuthTokens & {
+  user?: User | null;
+  emailVerificationToken?: string | null;
 };
 
 export type Organization = {

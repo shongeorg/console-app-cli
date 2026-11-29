@@ -137,8 +137,10 @@ working tree on `dev-molecular`:
 Additional hardening: gateway whitelist no longer includes `outbox.*`; `outbox.publishNow` is
 internal-only; `billing.getSubscription` resolves tenant membership before reading a client-scoped
 subscription; TOTP dynamic truncation is RFC 6238-correct; analytics date parsing rejects
-overflow dates; the Vitest suite covers crypto, contracts, gateway, the API client and a
-cross-tenant billing `403` case.
+overflow dates. The Vue API client now acts as an interceptor: on `401 UNAUTHORIZED` it performs a
+single-flight `/auth/refresh`, stores the rotated pair, and retries the original request once; a
+rejected refresh clears the session. The Vitest suite covers crypto, contracts, gateway, the CLI API
+client, the web refresh interceptor and a cross-tenant billing `403` case.
 
 ### Runtime verification on the local stack
 
@@ -170,3 +172,29 @@ The findings above were also exercised against the running Compose stack through
 
 Enable the HTTP E2E suite with `FINFLOW_E2E_BASE_URL` after `infra:up`, `db:migrate` and
 `db:seed`; unit tests run unconditionally with `corepack pnpm test`.
+
+
+## Independent review status — 2026-11-29
+
+### Overall assessment
+
+The agent's resolution report describes a substantial implementation pass. It claims that all five findings from the initial audit were addressed: durable outbox publishing, replay-safe event handling, ledger balancing, tenant-aware authorization, and reduced direct cross-domain database access.
+
+The reported verification is also materially stronger than a simple unit-test run: 57 HTTP E2E tests passed, two were skipped, cross-tenant access was rejected with HTTP 403, duplicate event delivery did not create extra ledger entries, the outbox recovered after a container restart, and a poison message reached the Kafka DLQ. The report additionally records successful browser checks and Lighthouse Accessibility/Best Practices scores of 100.
+
+### Verification boundary
+
+These results are currently recorded as claims from the implementation agent's own report. The source diff, test output, database constraints, and runtime behavior have not yet been independently re-examined as part of this review. Therefore, this document does not certify that every fix is correct or that the system is production-ready.
+
+### Items requiring independent code review
+
+1. **Outbox concurrency and delivery semantics** — inspect row claiming/locking, concurrent workers, lease recovery, ordering, acknowledgement handling, retry counters, and the exact transition to DLQ. The report mentions a DLQ row with `attempts=10` while describing a threshold of nine failures; confirm the intended counting semantics.
+2. **Replay and idempotency** — verify that replaying `payment.created` safely repairs downstream processing without duplicating side effects, and that the claimed exactly-once analytics behavior is backed by durable deduplication rather than test-specific assumptions.
+3. **Ledger invariant** — inspect the actual ledger row model and SQL CHECK constraints. A row-level condition such as `debit_minor = credit_minor` does not, by itself, prove that the sum of debits equals the sum of credits across a transaction. Confirm the invariant is enforced by the data model and transaction logic.
+4. **Tenant authorization** — verify that tenant identity comes from authenticated server-side membership, that internal-call metadata cannot be forged by external clients, and that every financial action checks the correct organization scope. Review refresh-token rotation and replay handling as well.
+5. **Service boundaries** — internal Moleculer actions reduce direct cross-domain reads, but services still share one database. Treat this as an improvement in access discipline, not full database or ownership isolation.
+6. **Runtime and resilience** — reproduce the reported test suite and inspect the skipped tests. Load testing, multi-node failover, broker partition-loss behavior, and security/penetration testing remain unverified and were explicitly outside the agent's reported scope.
+
+### Current conclusion
+
+The implementation report indicates meaningful progress and a much stronger correctness baseline than the initial scaffold. The project should be treated as a promising distributed-systems lab implementation, not as production-certified infrastructure. The next review should be based on the actual working-tree diff and reproducible command output, with priority given to outbox concurrency, ledger balance enforcement, and tenant authorization.
