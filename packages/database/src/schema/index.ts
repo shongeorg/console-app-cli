@@ -323,6 +323,18 @@ export const outbox = pgTable(
   ],
 );
 
+/** Reset every lease/status field when an outbox event is requeued. */
+export const outboxRequeueValues = {
+  publishedAt: null,
+  status: "pending",
+  lockedAt: null,
+  lockedBy: null,
+  nextAttemptAt: null,
+  deadLetteredAt: null,
+  attempts: 0,
+  lastError: null,
+} as const;
+
 /* audit — owned by apps/audit */
 export const auditLogs = pgTable(
   "audit_logs",

@@ -11,6 +11,7 @@
     "@finflow/database": "workspace:*",
     "@finflow/shared": "workspace:*",
     "drizzle-orm": "0.45.4",
+    "ioredis": "5.11.1",
     "moleculer": "0.15.2",
     "zod": "4.6.7"
   }

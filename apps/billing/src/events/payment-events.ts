@@ -1,6 +1,6 @@
-import { db, usageRecords } from "@finflow/database";
 import type { Context, Service } from "moleculer";
 import { findSubscription } from "../helpers.js";
+import { recordUsageEvent } from "../usage-recording.js";
 
 export type PaymentCreatedBillingEvent = {
   paymentId?: unknown;
@@ -12,7 +12,8 @@ export type PaymentCreatedBillingEvent = {
 
 /**
  * Payment events only become billable usage when the producer marks them with
- * `usageMetric`. Unmarked payments (ordinary customer transfers) are ignored.
+ * `usageMetric`. Payment-processing usage is metered separately from BaaS
+ * document/sync/realtime usage.
  */
 export const paymentEvents = {
   async "payment.created"(this: Service, ctx: Context<PaymentCreatedBillingEvent>) {
@@ -36,18 +37,13 @@ export const paymentEvents = {
       return;
     }
 
-    await db
-      .insert(usageRecords)
-      .values({
-        organizationId,
-        metric: usageMetric,
-        quantity: 1,
-        periodStart: subscription.currentPeriodStart,
-        periodEnd: subscription.currentPeriodEnd,
-        idempotencyKey: `payment:${paymentId}`,
-      })
-      .onConflictDoNothing({
-        target: [usageRecords.organizationId, usageRecords.idempotencyKey],
-      });
+    await recordUsageEvent({
+      organizationId,
+      metric: usageMetric,
+      quantity: 1,
+      periodStart: subscription.currentPeriodStart,
+      periodEnd: subscription.currentPeriodEnd,
+      idempotencyKey: `payment:${paymentId}`,
+    });
   },
 };

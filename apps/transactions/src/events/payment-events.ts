@@ -1,4 +1,4 @@
-import { db, outbox, transactions } from "@finflow/database";
+import { db, outbox, outboxRequeueValues, transactions } from "@finflow/database";
 import { eq } from "drizzle-orm";
 import type { Context, Service } from "moleculer";
 
@@ -65,7 +65,7 @@ export const paymentEvents = {
         })
         .onConflictDoUpdate({
           target: [outbox.aggregateType, outbox.aggregateId, outbox.eventType, outbox.eventVersion],
-          set: { payload: eventPayload, publishedAt: null, attempts: 0, lastError: null },
+          set: { payload: eventPayload, ...outboxRequeueValues },
         });
     });
   },

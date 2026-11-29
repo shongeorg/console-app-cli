@@ -13,6 +13,7 @@ type GatewayError = {
   name?: string;
   status?: number;
   message?: string;
+  details?: unknown;
 };
 
 const whitelist = [
@@ -52,6 +53,7 @@ const codeStatuses: Record<string, number> = {
   NOT_FOUND: 404,
   CONFLICT: 409,
   RATE_LIMITED: 429,
+  QUOTA_EXCEEDED: 429,
   SERVICE_UNAVAILABLE: 503,
 };
 
@@ -139,7 +141,11 @@ function errorHandler(req: GatewayRequest, res: ServerResponse, error: GatewayEr
   countRequest(req, status);
   if (res.headersSent) return;
   res.writeHead(status, { "content-type": "application/json; charset=utf-8" });
-  res.end(JSON.stringify(failure(errorCode(error), error.message ?? "Request failed", requestId)));
+  res.end(
+    JSON.stringify(
+      failure(errorCode(error), error.message ?? "Request failed", requestId, error.details),
+    ),
+  );
 }
 
 const routeHooks = { onBeforeCall, onAfterCall };

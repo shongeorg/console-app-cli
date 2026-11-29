@@ -15,6 +15,7 @@ type GatewayError = {
   code?: string | number;
   status?: number;
   message?: string;
+  details?: unknown;
 };
 
 type MockRequest = {
@@ -83,6 +84,7 @@ describe("gateway error mapping", () => {
     expect(handleError({ status: 503, code: 404 }).status).toBe(503);
     expect(handleError({ code: 422 }).status).toBe(422);
     expect(handleError({ code: "NOT_FOUND" }).status).toBe(404);
+    expect(handleError({ code: "QUOTA_EXCEEDED" }).status).toBe(429);
     expect(handleError({ message: "Boom" }).status).toBe(500);
   });
 
@@ -124,6 +126,13 @@ describe("gateway error mapping", () => {
       error: Record<string, unknown>;
     };
     expect(envelope.error).not.toHaveProperty("details");
+  });
+
+  it("preserves explicit error details", () => {
+    const envelope = JSON.parse(
+      handleError({ code: "QUOTA_EXCEEDED", details: { limit: 50, used: 50 } }).body ?? "{}",
+    ) as { error: { details?: unknown } };
+    expect(envelope.error.details).toEqual({ limit: 50, used: 50 });
   });
 });
 

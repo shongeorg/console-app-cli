@@ -35,6 +35,7 @@ const envSchema = z.object({
   OUTBOX_CONSUMER_GROUP: z.string().min(1).default("finflow-outbox-relay"),
   REALTIME_FANOUT_CHANNEL: z.string().min(1).default("finflow:realtime:fanout"),
   REALTIME_PRESENCE_TTL_SECONDS: z.coerce.number().int().min(30).max(3600).default(60),
+  QUOTA_RECONCILE_INTERVAL_MS: z.coerce.number().int().min(1000).default(60_000),
   OTEL_ENABLED: z.enum(["true", "false"]).default("false"),
   OTEL_EXPORTER_OTLP_ENDPOINT: z.string().url().default("http://127.0.0.1:4318"),
   OTEL_SERVICE_NAME: z.string().min(1).default("finflow"),

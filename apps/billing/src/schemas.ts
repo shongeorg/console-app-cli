@@ -57,6 +57,14 @@ export const checkLimitSchema = z.object({
   organizationId,
   metric,
   quantity: z.number().int().min(1).max(1_000_000_000).default(1),
+  idempotencyKey: z.string().min(8).max(128).optional(),
+});
+
+export const quotaReservationSchema = z.object({
+  organizationId,
+  metric,
+  idempotencyKey: z.string().min(8).max(128),
+  periodEnd: isoDateTime.optional(),
 });
 
 export const renewDueSchema = z.object({

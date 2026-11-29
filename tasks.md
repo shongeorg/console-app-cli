@@ -1963,13 +1963,19 @@ ADR: **Sync logіка живе в PostgreSQL, realtime лише інваліду
 - [x] Dedupe подій у Redis з in-memory fallback; presence як TTL-ключі, не як джерело істини.
 - [x] Юніт-тести валідації та доставки fanout-повідомлень.
 
+### Реалізовано в другій ітерації
+- [x] PgBouncer transaction pooling (`pgbouncer:6432`) і жорсткі ліміти пулу на сервіс; міграції йдуть напряму в Postgres.
+- [x] Requeue outbox-подій скидає `status`, `locked_at`, `locked_by`, `next_attempt_at`, `dead_lettered_at`, `attempts`.
+- [x] Usage events через outbox/Kafka (`usage.recorded`), idempotent `usage_records`, Redis reservation enforcement і періодична звірка з PostgreSQL.
+- [x] `QUOTA_EXCEEDED` (HTTP 429) як типова помилка для payment-processing quota; клієнтські лічильники не є доказом usage.
+- [x] E2E-перевірка: після durable usage = 50 на free plan `POST /payments` повертає 429 `QUOTA_EXCEEDED`.
+
 ### Наступні кроки
-- [ ] PgBouncer transaction pooling і жорсткі ліміти пулу на сервіс.
 - [ ] Read replica для Dashboard/Analytics/Usage (_не_ для Ledger).
-- [ ] Партиціонування `outbox`, `change_log`, `usage_events`, `audit_log` за tenant/project + month.
+- [ ] Партиціонування `outbox`, `change_log`, `usage_records`, `audit_log` за tenant/project + month.
 - [ ] Індекси sync: `(project_id, revision, id)` та `(project_id, mutation_id) UNIQUE`.
 - [ ] TTL/архівація change log та outbox після доставки.
-- [ ] Usage events через outbox/Kafka + Redis enforcement + звірка з durable events; `QUOTA_EXCEEDED` як типова помилка SDK.
+- [ ] Підключити BaaS document/sync/realtime/block storage метрики до того самого usage contract.
 - [ ] Serverless functions у ізольованому runtime з concurrency/CPU/memory/time limits, immutable versions і secrets per environment.
 - [ ] Load test N WebSocket connections per node; multi-node fanout test (A → B).
 - [ ] Outbox concurrency test: 3 репліки, 0 дублів, доставка після crash.

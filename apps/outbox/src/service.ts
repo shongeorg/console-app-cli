@@ -27,6 +27,7 @@ const allowedEvents = new Set([
   "ledger.posted",
   "ledger.reversed",
   "subscription.changed",
+  "usage.recorded",
   "notification.created",
   "webhook.delivery.requested",
 ]);

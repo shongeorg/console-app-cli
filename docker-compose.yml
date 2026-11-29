@@ -9,7 +9,7 @@ x-service-env: &service-env
   LOG_LEVEL: ${LOG_LEVEL:-info}
   MOLECULER_TRANSPORTER: redis://redis:6379
   MOLECULER_NAMESPACE: ${MOLECULER_NAMESPACE:-finflow}
-  DATABASE_URL: postgres://${POSTGRES_USER:-finflow}:${POSTGRES_PASSWORD:-finflow}@postgres:5432/${POSTGRES_DB:-finflow}
+  DATABASE_URL: postgres://${POSTGRES_USER:-finflow}:${POSTGRES_PASSWORD:-finflow}@pgbouncer:6432/${POSTGRES_DB:-finflow}
   DATABASE_MAX_CONNECTIONS: ${DATABASE_MAX_CONNECTIONS:-10}
   REDIS_URL: redis://redis:6379
   KAFKA_BOOTSTRAP_SERVERS: kafka:9092
@@ -32,6 +32,7 @@ x-service-env: &service-env
   OUTBOX_CONSUMER_GROUP: ${OUTBOX_CONSUMER_GROUP:-finflow-outbox-relay}
   REALTIME_FANOUT_CHANNEL: ${REALTIME_FANOUT_CHANNEL:-finflow:realtime:fanout}
   REALTIME_PRESENCE_TTL_SECONDS: ${REALTIME_PRESENCE_TTL_SECONDS:-60}
+  QUOTA_RECONCILE_INTERVAL_MS: ${QUOTA_RECONCILE_INTERVAL_MS:-60000}
   JWT_SECRET: ${JWT_SECRET:-local-only-secret-change-me}
   SECRETS_ENCRYPTION_KEY: ${SECRETS_ENCRYPTION_KEY:-local-only-encryption-key-change-me}
   MFA_ISSUER: ${MFA_ISSUER:-FinFlow}
@@ -83,6 +84,41 @@ services:
       resources:
         limits:
           memory: 1G
+    logging: *service-logging
+
+  pgbouncer:
+    image: pgbouncer/pgbouncer:1.25.2
+    container_name: finflow-pgbouncer
+    restart: unless-stopped
+    environment:
+      DATABASES_HOST: postgres
+      DATABASES_PORT: 5432
+      DATABASES_DBNAME: ${POSTGRES_DB:-finflow}
+      DATABASES_USER: ${POSTGRES_USER:-finflow}
+      DATABASES_PASSWORD: ${POSTGRES_PASSWORD:-finflow}
+      DATABASES_POOL_SIZE: ${PGBOUNCER_POOL_SIZE:-20}
+      DATABASES_MAX_DB_CONNECTIONS: ${PGBOUNCER_MAX_DB_CONNECTIONS:-60}
+      PGBOUNCER_POOL_MODE: transaction
+      PGBOUNCER_MAX_CLIENT_CONN: ${PGBOUNCER_MAX_CLIENT_CONN:-1000}
+      PGBOUNCER_DEFAULT_POOL_SIZE: ${PGBOUNCER_DEFAULT_POOL_SIZE:-20}
+      PGBOUNCER_AUTH_TYPE: any
+      QUIET: "1"
+    ports:
+      - "127.0.0.1:${PGBOUNCER_PORT:-6432}:6432"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - finflow-net
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 6432 || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    deploy:
+      resources:
+        limits:
+          memory: 128M
     logging: *service-logging
 
   redis:
@@ -224,6 +260,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      pgbouncer:
+        condition: service_healthy
       redis:
         condition: service_healthy
     networks:
@@ -246,6 +284,8 @@ services:
       PORT: 3012
     depends_on:
       postgres:
+        condition: service_healthy
+      pgbouncer:
         condition: service_healthy
       redis:
         condition: service_healthy
@@ -270,6 +310,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      pgbouncer:
+        condition: service_healthy
       redis:
         condition: service_healthy
     networks:
@@ -292,6 +334,8 @@ services:
       PORT: 3024
     depends_on:
       postgres:
+        condition: service_healthy
+      pgbouncer:
         condition: service_healthy
       redis:
         condition: service_healthy
@@ -316,6 +360,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      pgbouncer:
+        condition: service_healthy
       redis:
         condition: service_healthy
     networks:
@@ -338,6 +384,8 @@ services:
       PORT: 3023
     depends_on:
       postgres:
+        condition: service_healthy
+      pgbouncer:
         condition: service_healthy
       redis:
         condition: service_healthy
@@ -364,6 +412,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      pgbouncer:
+        condition: service_healthy
       redis:
         condition: service_healthy
     networks:
@@ -386,6 +436,8 @@ services:
       PORT: 3016
     depends_on:
       postgres:
+        condition: service_healthy
+      pgbouncer:
         condition: service_healthy
       redis:
         condition: service_healthy
@@ -410,6 +462,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      pgbouncer:
+        condition: service_healthy
       redis:
         condition: service_healthy
     networks:
@@ -432,6 +486,8 @@ services:
       PORT: 3018
     depends_on:
       postgres:
+        condition: service_healthy
+      pgbouncer:
         condition: service_healthy
       redis:
         condition: service_healthy
@@ -477,6 +533,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      pgbouncer:
+        condition: service_healthy
       redis:
         condition: service_healthy
     networks:
@@ -500,6 +558,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      pgbouncer:
+        condition: service_healthy
       redis:
         condition: service_healthy
     networks:
@@ -522,6 +582,8 @@ services:
       PORT: 3022
     depends_on:
       postgres:
+        condition: service_healthy
+      pgbouncer:
         condition: service_healthy
       redis:
         condition: service_healthy

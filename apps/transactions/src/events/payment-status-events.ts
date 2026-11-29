@@ -1,4 +1,4 @@
-import { db, outbox, transactions } from "@finflow/database";
+import { db, outbox, outboxRequeueValues, transactions } from "@finflow/database";
 import { eq } from "drizzle-orm";
 import type { Context, Service } from "moleculer";
 
@@ -46,9 +46,7 @@ async function markTransaction(
           status,
           paymentId,
         },
-        publishedAt: null,
-        attempts: 0,
-        lastError: null,
+        ...outboxRequeueValues,
       },
     });
 }

@@ -7,12 +7,20 @@ import {
   paymentListQuerySchema,
   paymentRefundSchema,
 } from "@finflow/contracts";
-import { db, outbox, payments } from "@finflow/database";
+import { db, outbox, outboxRequeueValues, payments } from "@finflow/database";
 import { AppError, notFound, recordAudit, requireTenant } from "@finflow/shared";
 import { and, desc, eq, sql } from "drizzle-orm";
 import type { Context } from "moleculer";
 
 type PaymentRow = typeof payments.$inferSelect;
+type QuotaCheck = {
+  allowed: boolean;
+  periodEnd: string;
+  limit: number | null;
+  projected: number;
+  used: number;
+  remaining: number | null;
+};
 
 function view(payment: PaymentRow, replayed = false) {
   return {
@@ -39,7 +47,7 @@ function view(payment: PaymentRow, replayed = false) {
 async function requeue(paymentId: string, eventType: string): Promise<void> {
   await db
     .update(outbox)
-    .set({ publishedAt: null, attempts: 0, lastError: null })
+    .set(outboxRequeueValues)
     .where(
       and(
         eq(outbox.aggregateType, "payment"),
@@ -121,47 +129,104 @@ export const paymentActions = {
       typeof requestMeta.correlationId === "string" ? requestMeta.correlationId : randomUUID();
     const provider = typeof params.provider === "string" ? params.provider : "mock";
 
-    const result = await db.transaction(async (tx) => {
-      const inserted = await tx
-        .insert(payments)
-        .values({
-          organizationId: tenant.organizationId,
-          sourceAccountId: input.sourceAccountId,
-          destinationAccountId: input.destinationAccountId,
-          amountMinor: input.amountMinor,
-          currency: input.currency,
-          description: input.description ?? null,
-          provider,
-          idempotencyKey,
-          correlationId,
-        })
-        .onConflictDoNothing({
-          target: [payments.organizationId, payments.idempotencyKey],
-        })
-        .returning();
+    const quotaScope = {
+      organizationId: tenant.organizationId,
+      metric: "payments",
+      idempotencyKey,
+    };
+    const existingPayment = await db
+      .select({ id: payments.id })
+      .from(payments)
+      .where(
+        and(
+          eq(payments.organizationId, tenant.organizationId),
+          eq(payments.idempotencyKey, idempotencyKey),
+        ),
+      )
+      .limit(1);
 
-      const payment = inserted[0];
-      if (!payment) {
-        const existing = await tx
-          .select()
-          .from(payments)
-          .where(
-            and(
-              eq(payments.organizationId, tenant.organizationId),
-              eq(payments.idempotencyKey, idempotencyKey),
-            ),
-          )
-          .limit(1);
-        const existingPayment = existing[0];
-        if (!existingPayment) throw new AppError("INTERNAL", "Idempotent insert failed", 500);
-        return { payment: existingPayment, replayed: true };
+    let quotaReleaseParams: Record<string, unknown> | undefined;
+    const releaseQuota = async (): Promise<void> => {
+      if (!quotaReleaseParams) return;
+      await ctx
+        .call("billing.releaseQuotaReservation", quotaReleaseParams, { meta: internalMeta })
+        .catch(() => undefined);
+    };
+
+    if (!existingPayment[0]) {
+      const quota = await ctx.call<QuotaCheck, Record<string, unknown>>(
+        "billing.checkLimit",
+        { ...quotaScope, quantity: 1 },
+        { meta: internalMeta },
+      );
+      quotaReleaseParams = { ...quotaScope, periodEnd: quota.periodEnd };
+      if (!quota.allowed) {
+        await releaseQuota();
+        throw new AppError(
+          "QUOTA_EXCEEDED",
+          `Payment quota exceeded (${quota.projected}/${quota.limit ?? "∞"})`,
+          429,
+          {
+            metric: quotaScope.metric,
+            limit: quota.limit,
+            used: quota.used,
+            projected: quota.projected,
+            remaining: quota.remaining,
+          },
+        );
       }
+    }
 
-      await outboxEvent(tx, payment, "payment.created");
-      return { payment, replayed: false };
-    });
+    let result: { payment: PaymentRow; replayed: boolean };
+    try {
+      result = await db.transaction(async (tx) => {
+        const inserted = await tx
+          .insert(payments)
+          .values({
+            organizationId: tenant.organizationId,
+            sourceAccountId: input.sourceAccountId,
+            destinationAccountId: input.destinationAccountId,
+            amountMinor: input.amountMinor,
+            currency: input.currency,
+            description: input.description ?? null,
+            provider,
+            idempotencyKey,
+            correlationId,
+          })
+          .onConflictDoNothing({
+            target: [payments.organizationId, payments.idempotencyKey],
+          })
+          .returning();
 
-    if (result.replayed) await requeue(result.payment.id, "payment.created");
+        const payment = inserted[0];
+        if (!payment) {
+          const existing = await tx
+            .select()
+            .from(payments)
+            .where(
+              and(
+                eq(payments.organizationId, tenant.organizationId),
+                eq(payments.idempotencyKey, idempotencyKey),
+              ),
+            )
+            .limit(1);
+          const existingPayment = existing[0];
+          if (!existingPayment) throw new AppError("INTERNAL", "Idempotent insert failed", 500);
+          return { payment: existingPayment, replayed: true };
+        }
+
+        await outboxEvent(tx, payment, "payment.created", { usageMetric: "payments" });
+        return { payment, replayed: false };
+      });
+    } catch (error) {
+      await releaseQuota();
+      throw error;
+    }
+
+    if (result.replayed) {
+      await releaseQuota();
+      await requeue(result.payment.id, "payment.created");
+    }
     await recordAudit(ctx, {
       action: result.replayed ? "payment.replayed" : "payment.created",
       targetType: "payment",

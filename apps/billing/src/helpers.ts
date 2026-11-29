@@ -2,6 +2,7 @@ import {
   db,
   type invoices,
   outbox,
+  outboxRequeueValues,
   subscriptionPlans,
   subscriptions,
   usageRecords,
@@ -191,7 +192,7 @@ export async function insertSubscriptionChanged(
     })
     .onConflictDoUpdate({
       target: [outbox.aggregateType, outbox.aggregateId, outbox.eventType, outbox.eventVersion],
-      set: { payload, publishedAt: null, attempts: 0, lastError: null },
+      set: { payload, ...outboxRequeueValues },
     });
 }
 

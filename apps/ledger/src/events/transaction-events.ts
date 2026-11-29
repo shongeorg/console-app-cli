@@ -1,4 +1,11 @@
-import { db, ledgerAccounts, ledgerEntries, ledgerReversals, outbox } from "@finflow/database";
+import {
+  db,
+  ledgerAccounts,
+  ledgerEntries,
+  ledgerReversals,
+  outbox,
+  outboxRequeueValues,
+} from "@finflow/database";
 import { AppError } from "@finflow/shared";
 import { eq, sql } from "drizzle-orm";
 import type { Context, Service } from "moleculer";
@@ -64,7 +71,7 @@ async function upsertLedgerEvent(
     })
     .onConflictDoUpdate({
       target: [outbox.aggregateType, outbox.aggregateId, outbox.eventType, outbox.eventVersion],
-      set: { payload, publishedAt: null, attempts: 0, lastError: null },
+      set: { payload, ...outboxRequeueValues },
     });
 }
 
