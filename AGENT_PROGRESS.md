@@ -159,6 +159,9 @@ Full report: `artifacts/benchmarks-matrix1/REPORT.md`.
   transfers/ledger/analytics/load-setup, and `load:smoke` 100/100 with all thresholds passed
   (`artifacts/load/smoke-2026-11-29T13-47-46-539Z.json`). The first smoke attempt exposed a
   fixture-insert placeholder mismatch; it was fixed before the passing rerun.
+- After the final instrumentation commits, all gates were rerun clean: typecheck, lint, unit
+  15/15, integration core 5/5, equivalence 21/21, and fresh `load:smoke` 100/100 with all
+  thresholds passed (`artifacts/load/smoke-2026-11-29T14-21-06-441Z.json`).
 
 ## Official `load:100k` after one-pool refactor — threshold passed
 
