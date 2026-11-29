@@ -57,6 +57,21 @@ export const metrics = {
     help: "Postgres connections currently reserved by API transfers",
     registers: [registry],
   }),
+  dbConnectionWaiters: new Gauge({
+    name: "lab_db_connection_waiters",
+    help: "API transfers currently waiting to reserve a Postgres connection",
+    registers: [registry],
+  }),
+  dbConnectionAcquireTimeouts: new Counter({
+    name: "lab_db_connection_acquire_timeouts_total",
+    help: "Reserve attempts that timed out (no timeout is configured in the current runtime)",
+    registers: [registry],
+  }),
+  dbConnectionErrors: new Counter({
+    name: "lab_db_connection_errors_total",
+    help: "Failures while reserving a Postgres connection",
+    registers: [registry],
+  }),
   transferStageDuration: new Histogram({
     name: "lab_transfer_stage_duration_seconds",
     help: "Transfer submission time by internal stage",

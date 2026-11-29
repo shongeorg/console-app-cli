@@ -126,7 +126,17 @@ export async function submitTransfer(input: SubmitTransferInput): Promise<Transf
     const transferId = newId("trx");
 
     const acquireStarted = performance.now();
-    const reserved = await getApiSql().reserve();
+    const reserved = await (async () => {
+      metrics.dbConnectionWaiters.inc();
+      try {
+        return await getApiSql().reserve();
+      } catch (error) {
+        metrics.dbConnectionErrors.inc();
+        throw error;
+      } finally {
+        metrics.dbConnectionWaiters.dec();
+      }
+    })();
     const reservedAt = performance.now();
     const acquireSeconds = (reservedAt - acquireStarted) / 1000;
     metrics.dbConnectionWait.observe(acquireSeconds);
