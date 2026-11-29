@@ -160,13 +160,45 @@ Full report: `artifacts/benchmarks-matrix1/REPORT.md`.
   (`artifacts/load/smoke-2026-11-29T13-47-46-539Z.json`). The first smoke attempt exposed a
   fixture-insert placeholder mismatch; it was fixed before the passing rerun.
 
+## Official `load:100k` after one-pool refactor — threshold passed
+
+Commits on `dev-bun`: `25841bb` (one pool), `e8a0b7f` (stage timers), `8d1d132` (pool waiters/
+errors). The default 3000 API was restarted on the new code; the 3101 replica was stopped so
+only one API pool was active. Outbox relay and analytics worker were **not** running.
+
+Artifact: `artifacts/load/100k-2026-11-29T14-06-08-180Z.json`
+- 100000/100000 attempts, 0 failed, 0 timeouts, 0 errors.
+- RPS `214.10`; p50 `772.9ms`, p90 `1345.4ms`, p95 `1715.1ms`, p99 `3621.6ms`.
+- `p(95)<2000` and error thresholds both passed; k6 exit 0.
+
+A 1 Hz sampler correlated API metrics with PostgreSQL for 442 active samples. Cumulative
+histograms from the API process:
+- `pool_acquire`: mean `473.8ms`, p95 `1000ms`, p99 `2500ms`; waiters avg `95.6`, max `120`;
+  reserved connections avg `75.2`, max `80`; 0 acquire errors/timeouts.
+- `pool_lease` (`dbConnectionHold`): mean `369.5ms`, p95 `1000ms`, p99 `2500ms`.
+- SQL stages: `tx_commit` mean `139.4ms` (p95 `500ms`); every other statement mean `30–41ms`;
+  `redis_invalidate` mean `18.9ms` (p95 `100ms`).
+- Rate limiter (Redis INCR + EXPIRE, outside the DB lease): mean `21.5ms`, p95 `100ms`,
+  p99 `250ms`.
+- `submit_total`: mean `843.2ms`; HTTP `/transfers`: mean `865.6ms`.
+- PostgreSQL: avg active backends `29`, peak `81`; lock waits avg `0.5`, peak `39`; IO waits
+  avg `2.7`, peak `28`; WAL `764MB`; 101001 commits, 0 rollbacks, 0 deadlocks.
+
+Redis server-side cost is tiny (`DEL` `2.91µs/call`, `INCR` `9.70µs/call`); slowlog spikes up to
+`387ms` are client/event-loop/network delays on a constrained host, not slow Redis commands.
+The host is an Intel i5-6200U (2 cores / 4 threads, 8GB host RAM) with WSL2 seeing 3.77GB;
+Postgres is capped at 1GiB and was at 63% after the run. The previous failing `100k` had both
+outbox-relay and analytics-worker processes running; this passing run did not. Therefore the
+most plausible explanation for the `3149ms → 1715ms` change is reduced CPU/IO/memory contention,
+not a proven code fix. The dominant remaining tail is still pool acquisition and connection
+lease, with Redis adding a smaller but real tax.
+
 ## Next task
 
-The full A/B/C → PgBouncer → Nginx + 3 API sequence is complete, and the official `load:100k`
-has been rerun once on the final Bun.sql runtime with unchanged thresholds. Residual p95 is
-`3149.6ms`; no `load:100k` rerun has been attempted after the one-pool refactor. The separate
-connection-lease defect (reserved connection held during Redis invalidation) is still open and
-must be changed in its own controlled experiment, not mixed with pool size or query changes.
-The outbox relay backlog remains a separate candidate (pending rows ~73783, publish ~63.6/s
-vs write ~135/s, Kafka lag ~11k). Do not weaken profiles or thresholds. Keep `dev-bun` local:
-no merge into `main`, no push, and no commit without an explicit request.
+Run one confirmation experiment only: start the outbox relay (one factor) on the current commit
+and rerun the unchanged official `100k`. If p95 regresses toward `~3150ms`, the bottleneck is
+resource contention on this 2-core WSL2/Docker host, not the API code. If p95 stays near
+`1715ms`, the one-pool/clean-restart change is causal. Separately fix the reserved-connection
+lease defect (release before Redis invalidation) in its own experiment; do not mix it with pool
+size, SQL-shape or worker changes. Do not weaken profiles or thresholds. Keep `dev-bun` local:
+no merge into `main`, no push, and no further commit without an explicit request.

@@ -282,3 +282,27 @@ older 3000 replica, with no API-owned postgres.js backend. Gates passed: typeche
 15/15, integration core 5/5, equivalence 21/21, manual endpoint checks, and fresh smoke
 100/100 with all thresholds passed. The separate reserved-connection-during-Redis-invalidation
 defect was intentionally left for its own controlled experiment.
+
+## Passing official `load:100k` with per-stage instrumentation
+
+After the one-pool refactor, stage timers and pool wait/lease metrics were added (`25841bb`,
+`e8a0b7f`, `8d1d132`). The default 3000 API was restarted, the 3101 replica was stopped, and
+neither outbox-relay nor analytics-worker was running. The unchanged official profile passed:
+`artifacts/load/100k-2026-11-29T14-06-08-180Z.json` — 100000/100000, zero errors/timeouts,
+RPS `214.10`, p50/p90/p95/p99 `772.9/1345.4/1715.1/3621.6ms`, all thresholds passed.
+
+The 1 Hz sampler and cumulative histograms show where the time goes:
+- `pool_acquire` mean `473.8ms`, p95 `1000ms`, p99 `2500ms`; waiters avg `95.6`/max `120`,
+  reserved avg `75.2`/max `80`, zero errors/timeouts.
+- `pool_lease` mean `369.5ms`, p95 `1000ms`; `tx_commit` mean `139.4ms`; all other SQL stages
+  mean `30–41ms`.
+- Redis invalidation mean `18.9ms`; rate limiter mean `21.5ms`, p95 `100ms`.
+- PostgreSQL lock waits were rare (avg `0.5`, peak `39`), IO waits modest (avg `2.7`, peak
+  `28`), no deadlocks, `764MB` WAL.
+
+Redis command execution is microseconds (`DEL` `2.91µs`, `INCR` `9.70µs` per call). The tens of
+milliseconds seen by the client are RTT/event-loop delay on a constrained i5-6200U / WSL2 host
+(2 cores, 4 threads; WSL2 sees 3.77GB; Postgres capped at 1GiB). The previous failing run had
+relay and analytics workers competing for those resources; this one did not. The likely cause of
+the improvement is therefore reduced host contention, not yet a proven code fix. The dominant
+tail remains pool acquisition and lease; Redis is a smaller additional tax.
