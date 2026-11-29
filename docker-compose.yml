@@ -1,24 +1,227 @@
-name: console-app-cli
+name: distributed-systems-lab
 
 services:
-  db:
-    image: postgres:16-alpine
-    container_name: console-app-db
+  postgres:
+    image: postgres:16.16-trixie
+    container_name: lab-postgres
     restart: unless-stopped
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-consoleapp}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-consoleapp}
-      POSTGRES_DB: ${POSTGRES_DB:-consoleapp_dev}
+      POSTGRES_USER: ${LAB_POSTGRES_USER:-lab}
+      POSTGRES_PASSWORD: ${LAB_POSTGRES_PASSWORD:-lab}
+      POSTGRES_DB: ${LAB_POSTGRES_DB:-lab_dev}
+    command: ["postgres", "-c", "max_connections=400", "-c", "shared_buffers=256MB", "-c", "shared_preload_libraries=pg_stat_statements"]
     ports:
-      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${LAB_POSTGRES_PORT:-5432}:5432"
     volumes:
-      - db-data:/var/lib/postgresql/data
+      - lab-postgres-data:/var/lib/postgresql/data
+    networks:
+      - lab-net
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-consoleapp} -d ${POSTGRES_DB:-consoleapp_dev}"]
+      test: ["CMD-SHELL", "pg_isready -U ${LAB_POSTGRES_USER:-lab} -d ${LAB_POSTGRES_DB:-lab_dev}"]
       interval: 5s
       timeout: 5s
-      retries: 10
+      retries: 12
       start_period: 5s
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+
+  pgbouncer:
+    image: pgbouncer/pgbouncer:1.25.1
+    container_name: lab-pgbouncer
+    restart: unless-stopped
+    entrypoint: ["/opt/pgbouncer/pgbouncer"]
+    command: ["/etc/pgbouncer/pgbouncer.ini"]
+    ports:
+      - "127.0.0.1:${LAB_PGBOUNCER_PORT:-6432}:6432"
+    volumes:
+      - ./infra/pgbouncer/pgbouncer.ini:/etc/pgbouncer/pgbouncer.ini:ro
+      - ./infra/pgbouncer/userlist.txt:/etc/pgbouncer/userlist.txt:ro
+    networks:
+      - lab-net
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 6432 || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+  redis:
+    image: redis:8.8.4
+    container_name: lab-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:${LAB_REDIS_PORT:-6379}:6379"
+    volumes:
+      - lab-redis-data:/data
+    networks:
+      - lab-net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+  kafka:
+    image: apache/kafka:4.4.0
+    container_name: lab-kafka
+    restart: unless-stopped
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,HOST://:9094
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,HOST://127.0.0.1:9094
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_RETENTION_HOURS: 24
+    ports:
+      - "127.0.0.1:${LAB_KAFKA_HOST_PORT:-9094}:9094"
+    volumes:
+      - lab-kafka-data:/var/lib/kafka/data
+    networks:
+      - lab-net
+    healthcheck:
+      # kafka-topics.sh can take ~40s on this host during KRaft startup;
+      # a 10s timeout marked a healthy broker as unhealthy.
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server 127.0.0.1:9092 --list >/dev/null 2>&1"]
+      interval: 30s
+      timeout: 60s
+      retries: 6
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 1.5G
+
+  dynamodb:
+    image: amazon/dynamodb-local:3.3.2
+    container_name: lab-dynamodb
+    restart: unless-stopped
+    command: ["-jar", "DynamoDBLocal.jar", "-sharedDb", "-inMemory", "-port", "8000"]
+    ports:
+      - "127.0.0.1:${LAB_DYNAMODB_PORT:-8000}:8000"
+    networks:
+      - lab-net
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    container_name: lab-prometheus
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${LAB_PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - lab-prometheus-data:/prometheus
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - lab-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:9090/-/healthy || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+  grafana:
+    image: grafana/grafana:13.0.14
+    container_name: lab-grafana
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${LAB_GRAFANA_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${LAB_GRAFANA_PASSWORD:-admin}
+    ports:
+      - "127.0.0.1:${LAB_GRAFANA_PORT:-3001}:3000"
+    volumes:
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - lab-grafana-data:/var/lib/grafana
+    networks:
+      - lab-net
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+  nginx:
+    image: nginx:1.29-alpine
+    container_name: lab-nginx
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${LAB_NGINX_PORT:-8080}:80"
+    volumes:
+      - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+      - "labhost4:${LAB_HOST_IP:-192.168.65.254}"
+    networks:
+      - lab-net
+    depends_on:
+      pgbouncer:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:80/healthz || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+
+  k6:
+    image: grafana/k6:2.4.0
+    container_name: lab-k6
+    profiles: ["load"]
+    working_dir: /work
+    entrypoint: ["k6"]
+    volumes:
+      - ./:/work
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - lab-net
+    environment:
+      K6_WEB_DASHBOARD: "false"
+    deploy:
+      resources:
+        limits:
+          memory: 1G
 
 volumes:
-  db-data:
+  lab-postgres-data:
+  lab-redis-data:
+  lab-kafka-data:
+  lab-prometheus-data:
+  lab-grafana-data:
+
+networks:
+  lab-net:
+    driver: bridge
