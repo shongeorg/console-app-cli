@@ -15,6 +15,7 @@ export const NoteService = {
    * @param {boolean} [options.archived] - Filter by archived status
    * @param {string} [options.search] - Search in title/content
    * @param {boolean} [options.includeCategory] - Include category relation
+   * @param {boolean} [options.includeTodos] - Include todos relation
    * @returns {Promise<Array>} Array of notes
    */
   async findAll(options = {}) {
@@ -22,7 +23,8 @@ export const NoteService = {
       categoryId, 
       archived, 
       search, 
-      includeCategory = true 
+      includeCategory = true,
+      includeTodos = false,
     } = options;
 
     const where = {};
@@ -47,6 +49,7 @@ export const NoteService = {
       where,
       include: {
         category: includeCategory,
+        ...(includeTodos ? { todos: { orderBy: { id: 'asc' } } } : {}),
       },
       orderBy: { id: 'desc' },
     });
@@ -56,16 +59,27 @@ export const NoteService = {
    * Find note by ID
    * @param {number} id - Note ID
    * @param {boolean} [includeCategory] - Include category relation
+   * @param {boolean} [includeTodos] - Include todos relation
    * @returns {Promise<Object|null>} Note or null
    */
-  async findById(id, includeCategory = true) {
+  async findById(id, includeCategory = true, includeTodos = false) {
     const prisma = getPrisma();
     return prisma.note.findFirst({
       where: { id: Number(id) },
       include: {
         category: includeCategory,
+        ...(includeTodos ? { todos: { orderBy: { id: 'asc' } } } : {}),
       },
     });
+  },
+
+  /**
+   * Find note by ID with its todos
+   * @param {number} id - Note ID
+   * @returns {Promise<Object|null>} Note with `todos` or null
+   */
+  async findWithTodos(id) {
+    return NoteService.findById(id, true, true);
   },
 
   /**

@@ -12,11 +12,11 @@ export class NoteByIdCommand extends BaseCommand {
   }
 
   static get description() {
-    return 'Get note by ID';
+    return 'Get note by ID, optionally with its todos';
   }
 
   static get usage() {
-    return 'note <id>';
+    return 'note <id> [todos]';
   }
 
   static get aliases() {
@@ -24,11 +24,14 @@ export class NoteByIdCommand extends BaseCommand {
     return [];
   }
 
-  async execute(id) {
-    const noteId = this.validateNumber(id, 'ID');
+  async execute(raw, args = []) {
+    const noteId = this.validateNumber(args[0] ?? raw, 'ID');
     if (noteId === null) return;
 
-    const note = await NoteService.findById(noteId);
+    const withTodos = args[1] === 'todos';
+    const note = withTodos
+      ? await NoteService.findWithTodos(noteId)
+      : await NoteService.findById(noteId);
 
     if (!note) {
       this.error(`Note #${noteId} not found`);
