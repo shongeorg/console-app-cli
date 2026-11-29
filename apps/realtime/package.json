@@ -8,7 +8,11 @@
     "start": "tsx src/index.ts"
   },
   "dependencies": {
+    "@finflow/config": "workspace:*",
     "@finflow/shared": "workspace:*",
+    "ioredis": "5.11.1",
+    "jose": "6.2.18",
+    "moleculer": "0.15.2",
     "moleculer-io": "3.0.0"
   }
 }

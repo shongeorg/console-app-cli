@@ -6,9 +6,11 @@
   "types": "src/index.ts",
   "dependencies": {
     "@finflow/config": "workspace:*",
+    "@finflow/database": "workspace:*",
     "@finflow/logger": "workspace:*",
     "@finflow/observability": "workspace:*",
     "ioredis": "5.11.1",
+    "jose": "6.2.18",
     "moleculer": "0.15.2"
   }
 }

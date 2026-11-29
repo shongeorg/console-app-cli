@@ -1,8 +1,7 @@
-import { createHealthService, startService } from "@finflow/shared";
-
-const serviceName = "billing";
+import { startService } from "@finflow/shared";
+import { billingService } from "./service.js";
 
 await startService({
-  serviceName,
-  services: [createHealthService(serviceName)],
+  serviceName: "billing",
+  services: [billingService],
 });

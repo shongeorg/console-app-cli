@@ -8,6 +8,10 @@
     "start": "tsx src/index.ts"
   },
   "dependencies": {
-    "@finflow/shared": "workspace:*"
+    "@finflow/config": "workspace:*",
+    "@finflow/database": "workspace:*",
+    "@finflow/shared": "workspace:*",
+    "ioredis": "5.11.1",
+    "moleculer": "0.15.2"
   }
 }

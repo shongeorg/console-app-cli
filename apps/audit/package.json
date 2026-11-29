@@ -1,0 +1,16 @@
+{
+  "name": "@finflow/audit",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx src/index.ts",
+    "start": "tsx src/index.ts"
+  },
+  "dependencies": {
+    "@finflow/config": "workspace:*",
+    "@finflow/database": "workspace:*",
+    "@finflow/shared": "workspace:*",
+    "moleculer": "0.15.2"
+  }
+}

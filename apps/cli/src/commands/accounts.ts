@@ -43,6 +43,7 @@ export class RegisterCommand extends UserAuthCommand {
     }
 
     const { data: result } = await ctx.client.post<AuthResult>("/auth/register", parsed.data);
+    ctx.client.setToken(result.accessToken);
     this.success(`Registered user ${result.user.id}`);
     this.printUser(result.user);
     this.printToken(result.accessToken);
@@ -70,6 +71,7 @@ export class LoginCommand extends UserAuthCommand {
     }
 
     const { data: result } = await ctx.client.post<AuthResult>("/auth/login", parsed.data);
+    ctx.client.setToken(result.accessToken);
     this.success(`Logged in as ${result.user.email}`);
     this.printUser(result.user);
     this.printToken(result.accessToken);

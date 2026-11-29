@@ -63,10 +63,8 @@
 ## Frontend
 
 - TypeScript.
-- React або Next.js.
+- vue або nuxt.
 - Сучасний CSS.
-- TanStack Query для серверного стану.
-- Zustand для локального стану.
 - WebSocket-клієнт для real-time оновлень.
 
 Frontend не повинен містити бізнес-логіку фінансових операцій.

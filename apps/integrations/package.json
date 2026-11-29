@@ -8,6 +8,9 @@
     "start": "tsx src/index.ts"
   },
   "dependencies": {
-    "@finflow/shared": "workspace:*"
+    "@finflow/database": "workspace:*",
+    "@finflow/shared": "workspace:*",
+    "drizzle-orm": "0.45.4",
+    "moleculer": "0.15.2"
   }
 }

@@ -1,3 +1,4 @@
+import { readFileSync, writeFileSync } from "node:fs";
 import { assertLocalUrl, env } from "@finflow/config";
 import type { ApiEnvelope } from "@finflow/contracts";
 
@@ -9,7 +10,12 @@ export type UserView = {
   createdAt: string;
 };
 
-export type AuthResult = { user: UserView; accessToken: string };
+export type AuthResult = {
+  user: UserView;
+  accessToken: string;
+  refreshToken?: string;
+  expiresIn?: number;
+};
 
 export type OrganizationView = {
   id: string;
@@ -98,8 +104,11 @@ export class ApiError extends Error {
 export class FinFlowApiClient {
   readonly apiUrl: string;
   readonly rootUrl: string;
+  private accessToken: string | undefined;
+  private readonly sessionFile: string;
 
   constructor(baseUrl: string = env.FINFLOW_CLI_API_URL) {
+    this.sessionFile = process.env.FINFLOW_CLI_SESSION_FILE ?? ".finflow-cli-session.json";
     const url = assertLocalUrl(baseUrl, "FINFLOW_CLI_API_URL");
     const normalized = url.toString().replace(/\/$/, "");
     if (normalized.endsWith("/api/v1")) {
@@ -108,6 +117,35 @@ export class FinFlowApiClient {
     } else {
       this.rootUrl = normalized;
       this.apiUrl = `${normalized}/api/v1`;
+    }
+    this.accessToken = process.env.FINFLOW_CLI_TOKEN;
+    if (!this.accessToken) {
+      try {
+        const stored = JSON.parse(readFileSync(this.sessionFile, "utf8")) as {
+          accessToken?: string;
+        };
+        this.accessToken = stored.accessToken;
+      } catch {
+        this.accessToken = undefined;
+      }
+    }
+  }
+
+  setToken(token: string): void {
+    this.accessToken = token;
+    try {
+      writeFileSync(this.sessionFile, JSON.stringify({ accessToken: token }), { mode: 0o600 });
+    } catch {
+      // Session persistence is best-effort; the in-memory token still works.
+    }
+  }
+
+  clearToken(): void {
+    this.accessToken = undefined;
+    try {
+      writeFileSync(this.sessionFile, JSON.stringify({}), { mode: 0o600 });
+    } catch {
+      // Ignore filesystem errors.
     }
   }
 
@@ -120,6 +158,7 @@ export class FinFlowApiClient {
     const headers: Record<string, string> = {
       "content-type": "application/json",
       accept: "application/json",
+      ...(this.accessToken ? { authorization: `Bearer ${this.accessToken}` } : {}),
       ...(options.headers ?? {}),
     };
 

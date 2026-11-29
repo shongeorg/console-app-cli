@@ -77,6 +77,46 @@ export const ledgerEntryListQuerySchema = z.object({
   offset: z.coerce.number().int().min(0).default(0),
 });
 
+export const refreshRequestSchema = z.object({ refreshToken: z.string().min(10) });
+export const verifyEmailRequestSchema = z.object({ token: z.string().min(10) });
+export const passwordResetRequestSchema = z.object({ email: z.string().email() });
+export const confirmPasswordResetSchema = z.object({
+  token: z.string().min(10),
+  password: z.string().min(12),
+});
+export const mfaVerifySchema = z.object({ code: z.string().regex(/^\d{6}$/) });
+
+export const apiKeyCreateSchema = z.object({
+  organizationId: z.string().min(1),
+  name: z.string().min(1).max(120),
+  scopes: z.array(z.string().min(1)).max(50).default([]),
+  rateLimit: z.number().int().min(1).max(100000).default(1000),
+  ipAllowlist: z.array(z.string().min(1)).max(50).default([]),
+  expiresAt: z.coerce.date().optional(),
+});
+
+export const paymentAuthorizeSchema = z.object({ paymentId: z.string().min(1) });
+export const paymentCaptureSchema = z.object({ paymentId: z.string().min(1) });
+export const paymentCancelSchema = z.object({
+  paymentId: z.string().min(1),
+  reason: z.string().max(280).optional(),
+});
+export const paymentRefundSchema = z.object({
+  paymentId: z.string().min(1),
+  amountMinor: z.string().regex(/^\d+$/).optional(),
+  reason: z.string().max(280).optional(),
+});
+export const transactionReversalSchema = z.object({
+  transactionId: z.string().min(1),
+  reason: z.string().min(1).max(280),
+});
+export const ledgerBalanceQuerySchema = z.object({ accountId: z.string().min(1).optional() });
+export const analyticsQuerySchema = z.object({
+  organizationId: z.string().min(1),
+  from: z.coerce.date().optional(),
+  to: z.coerce.date().optional(),
+});
+
 export const paginationSchema = z.object({
   limit: z.number().int().min(1),
   offset: z.number().int().min(0),

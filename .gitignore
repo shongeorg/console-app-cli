@@ -6,3 +6,4 @@ coverage/
 .DS_Store
 QWEN.md
 .qwen
+.finflow-cli-session.json

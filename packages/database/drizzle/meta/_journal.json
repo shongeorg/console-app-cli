@@ -8,6 +8,20 @@
       "when": 1795964511809,
       "tag": "0000_eager_human_robot",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1795966431433,
+      "tag": "0001_smooth_santa_claus",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795967540791,
+      "tag": "0002_slow_frank_castle",
+      "breakpoints": true
     }
   ]
 }

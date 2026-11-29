@@ -1,8 +1,7 @@
-import { createHealthService, startService } from "@finflow/shared";
-
-const serviceName = "webhooks";
+import { startService } from "@finflow/shared";
+import { webhooksService } from "./service.js";
 
 await startService({
-  serviceName,
-  services: [createHealthService(serviceName)],
+  serviceName: "webhooks",
+  services: [webhooksService],
 });
