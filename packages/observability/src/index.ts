@@ -34,10 +34,27 @@ export const metrics = {
     help: "Requests rejected by the local rate limiter",
     registers: [registry],
   }),
+  rateLimitDuration: new Histogram({
+    name: "lab_rate_limit_duration_seconds",
+    help: "Time spent in the Redis-backed request rate limiter",
+    buckets: [0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5] as const,
+    registers: [registry],
+  }),
   dbConnectionWait: new Histogram({
     name: "lab_db_connection_wait_seconds",
     help: "Time spent waiting for a Postgres pool connection",
     buckets: [0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5] as const,
+    registers: [registry],
+  }),
+  dbConnectionHold: new Histogram({
+    name: "lab_db_connection_hold_seconds",
+    help: "Time a reserved Postgres connection is held by a transfer",
+    buckets: [0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10] as const,
+    registers: [registry],
+  }),
+  dbConnectionsReserved: new Gauge({
+    name: "lab_db_connections_reserved",
+    help: "Postgres connections currently reserved by API transfers",
     registers: [registry],
   }),
   transferStageDuration: new Histogram({

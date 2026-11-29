@@ -35,16 +35,21 @@ function routeName(request: Request): string {
 }
 
 async function rateLimited(request: Request): Promise<boolean> {
-  const redis = await getRedis();
-  if (!redis) return false;
+  const started = performance.now();
+  try {
+    const redis = await getRedis();
+    if (!redis) return false;
 
-  const forwarded = request.headers.get("x-forwarded-for") ?? "local";
-  const identity = forwarded.split(",")[0]?.trim() || "local";
-  const minute = Math.floor(Date.now() / 60_000);
-  const key = `ratelimit:${minute}:${identity}`;
-  const current = await redis.incr(key).catch(() => 0);
-  if (current === 1) await redis.expire(key, 70).catch(() => null);
-  return current > env.LAB_RATE_LIMIT_PER_MINUTE;
+    const forwarded = request.headers.get("x-forwarded-for") ?? "local";
+    const identity = forwarded.split(",")[0]?.trim() || "local";
+    const minute = Math.floor(Date.now() / 60_000);
+    const key = `ratelimit:${minute}:${identity}`;
+    const current = await redis.incr(key).catch(() => 0);
+    if (current === 1) await redis.expire(key, 70).catch(() => null);
+    return current > env.LAB_RATE_LIMIT_PER_MINUTE;
+  } finally {
+    metrics.rateLimitDuration.observe((performance.now() - started) / 1000);
+  }
 }
 
 function badRequest(message: string): never {
