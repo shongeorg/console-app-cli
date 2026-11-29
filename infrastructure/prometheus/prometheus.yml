@@ -1,0 +1,26 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: finflow-api-gateway
+    static_configs:
+      - targets: ["api-gateway:3000"]
+    metrics_path: /metrics
+
+  - job_name: finflow-services
+    static_configs:
+      - targets:
+          - "identity:3011"
+          - "organization:3012"
+          - "api-keys:3013"
+          - "payments:3014"
+          - "transactions:3015"
+          - "ledger:3016"
+          - "integrations:3017"
+          - "webhooks:3018"
+          - "realtime:3019"
+          - "billing:3020"
+          - "analytics:3021"
+          - "notifications:3022"
+    metrics_path: /metrics

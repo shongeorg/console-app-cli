@@ -1,0 +1,17 @@
+{
+  "name": "@finflow/organization",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx src/index.ts",
+    "start": "tsx src/index.ts"
+  },
+  "dependencies": {
+    "@finflow/contracts": "workspace:*",
+    "@finflow/database": "workspace:*",
+    "@finflow/shared": "workspace:*",
+    "ioredis": "5.11.1",
+    "moleculer": "0.15.2"
+  }
+}

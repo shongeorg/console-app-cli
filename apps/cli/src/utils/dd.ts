@@ -27,7 +27,7 @@ export const dd = {
     paint("red", message);
   },
   debug(message: string): void {
-    if (process.env.LAB_CLI_DEBUG === "1") paint("dim", message);
+    if (process.env.FINFLOW_CLI_DEBUG === "1") paint("dim", message);
   },
   heading(message: string): void {
     paint("bold", message);

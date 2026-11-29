@@ -1,0 +1,19 @@
+{
+  "name": "@finflow/identity",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx src/index.ts",
+    "start": "tsx src/index.ts"
+  },
+  "dependencies": {
+    "@finflow/config": "workspace:*",
+    "@finflow/contracts": "workspace:*",
+    "@finflow/database": "workspace:*",
+    "@finflow/shared": "workspace:*",
+    "jose": "6.2.18",
+    "ioredis": "5.11.1",
+    "moleculer": "0.15.2"
+  }
+}

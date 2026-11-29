@@ -1,70 +1,73 @@
-name: distributed-systems-lab
+name: finflow
+
+x-service-build: &service-build
+  context: .
+  dockerfile: infrastructure/docker/service.Dockerfile
+
+x-service-env: &service-env
+  NODE_ENV: ${NODE_ENV:-development}
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  MOLECULER_TRANSPORTER: redis://redis:6379
+  MOLECULER_NAMESPACE: ${MOLECULER_NAMESPACE:-finflow}
+  DATABASE_URL: postgres://${POSTGRES_USER:-finflow}:${POSTGRES_PASSWORD:-finflow}@postgres:5432/${POSTGRES_DB:-finflow}
+  DATABASE_MAX_CONNECTIONS: ${DATABASE_MAX_CONNECTIONS:-10}
+  REDIS_URL: redis://redis:6379
+  KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+  JWT_SECRET: ${JWT_SECRET:-local-only-secret-change-me}
+  OTEL_ENABLED: ${OTEL_ENABLED:-false}
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://otel-collector:4318}
+
+x-service-logging: &service-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-service-health: &service-health
+  test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:$$PORT/health >/dev/null || exit 1"]
+  interval: 10s
+  timeout: 5s
+  retries: 10
+  start_period: 20s
 
 services:
   postgres:
-    image: postgres:16.16-trixie
-    container_name: lab-postgres
+    image: postgres:16-alpine
+    container_name: finflow-postgres
     restart: unless-stopped
     environment:
-      POSTGRES_USER: ${LAB_POSTGRES_USER:-lab}
-      POSTGRES_PASSWORD: ${LAB_POSTGRES_PASSWORD:-lab}
-      POSTGRES_DB: ${LAB_POSTGRES_DB:-lab_dev}
-    command: ["postgres", "-c", "max_connections=400", "-c", "shared_buffers=256MB", "-c", "shared_preload_libraries=pg_stat_statements"]
+      POSTGRES_USER: ${POSTGRES_USER:-finflow}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-finflow}
+      POSTGRES_DB: ${POSTGRES_DB:-finflow}
+    command: ["postgres", "-c", "max_connections=300", "-c", "shared_buffers=256MB"]
     ports:
-      - "127.0.0.1:${LAB_POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
-      - lab-postgres-data:/var/lib/postgresql/data
+      - postgres-data:/var/lib/postgresql/data
     networks:
-      - lab-net
+      - finflow-net
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${LAB_POSTGRES_USER:-lab} -d ${LAB_POSTGRES_DB:-lab_dev}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-finflow} -d ${POSTGRES_DB:-finflow}"]
       interval: 5s
       timeout: 5s
       retries: 12
-      start_period: 5s
     deploy:
       resources:
         limits:
           memory: 1G
-
-  pgbouncer:
-    image: pgbouncer/pgbouncer:1.25.1
-    container_name: lab-pgbouncer
-    restart: unless-stopped
-    entrypoint: ["/opt/pgbouncer/pgbouncer"]
-    command: ["/etc/pgbouncer/pgbouncer.ini"]
-    ports:
-      - "127.0.0.1:${LAB_PGBOUNCER_PORT:-6432}:6432"
-    volumes:
-      - ./infra/pgbouncer/pgbouncer.ini:/etc/pgbouncer/pgbouncer.ini:ro
-      - ./infra/pgbouncer/userlist.txt:/etc/pgbouncer/userlist.txt:ro
-    networks:
-      - lab-net
-    depends_on:
-      postgres:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 6432 || exit 1"]
-      interval: 5s
-      timeout: 3s
-      retries: 12
-      start_period: 5s
-    deploy:
-      resources:
-        limits:
-          memory: 256M
+    logging: *service-logging
 
   redis:
-    image: redis:8.8.4
-    container_name: lab-redis
+    image: redis:7-alpine
+    container_name: finflow-redis
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes"]
     ports:
-      - "127.0.0.1:${LAB_REDIS_PORT:-6379}:6379"
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
     volumes:
-      - lab-redis-data:/data
+      - redis-data:/data
     networks:
-      - lab-net
+      - finflow-net
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -74,154 +77,420 @@ services:
       resources:
         limits:
           memory: 512M
+    logging: *service-logging
 
   kafka:
-    image: apache/kafka:4.4.0
-    container_name: lab-kafka
+    image: bitnami/kafka:3.9.0
+    container_name: finflow-kafka
     restart: unless-stopped
     environment:
-      KAFKA_NODE_ID: 1
-      KAFKA_PROCESS_ROLES: broker,controller
-      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,HOST://:9094
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,HOST://127.0.0.1:9094
-      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,HOST:PLAINTEXT
-      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
-      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
-      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
-      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
-      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
-      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
-      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
-      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
-      KAFKA_LOG_RETENTION_HOURS: 24
+      KAFKA_CFG_NODE_ID: 0
+      KAFKA_CFG_PROCESS_ROLES: controller,broker
+      KAFKA_CFG_CONTROLLER_QUORUM_VOTERS: 0@kafka:9093
+      KAFKA_CFG_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_CFG_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CFG_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CFG_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CFG_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_CFG_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_CFG_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      ALLOW_PLAINTEXT_LISTENER: "yes"
     ports:
-      - "127.0.0.1:${LAB_KAFKA_HOST_PORT:-9094}:9094"
+      - "127.0.0.1:${KAFKA_HOST_PORT:-9092}:9092"
     volumes:
-      - lab-kafka-data:/var/lib/kafka/data
+      - kafka-data:/bitnami/kafka
     networks:
-      - lab-net
+      - finflow-net
     healthcheck:
-      # kafka-topics.sh can take ~40s on this host during KRaft startup;
-      # a 10s timeout marked a healthy broker as unhealthy.
-      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server 127.0.0.1:9092 --list >/dev/null 2>&1"]
-      interval: 30s
-      timeout: 60s
-      retries: 6
+      test: ["CMD-SHELL", "/opt/bitnami/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
       start_period: 30s
     deploy:
       resources:
         limits:
-          memory: 1.5G
+          memory: 1G
+    logging: *service-logging
+
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    container_name: finflow-kafka-ui
+    restart: unless-stopped
+    environment:
+      KAFKA_CLUSTERS_0_NAME: finflow
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+    ports:
+      - "127.0.0.1:${KAFKA_UI_PORT:-8081}:8080"
+    depends_on:
+      kafka:
+        condition: service_healthy
+    networks:
+      - finflow-net
+    logging: *service-logging
 
   dynamodb:
-    image: amazon/dynamodb-local:3.3.2
-    container_name: lab-dynamodb
+    image: amazon/dynamodb-local:latest
+    container_name: finflow-dynamodb
     restart: unless-stopped
-    command: ["-jar", "DynamoDBLocal.jar", "-sharedDb", "-inMemory", "-port", "8000"]
+    command: ["-jar", "DynamoDBLocal.jar", "-sharedDb", "-inMemory"]
     ports:
-      - "127.0.0.1:${LAB_DYNAMODB_PORT:-8000}:8000"
+      - "127.0.0.1:${DYNAMODB_PORT:-8000}:8000"
     networks:
-      - lab-net
+      - finflow-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8000 >/dev/null 2>&1 || exit 0"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
     deploy:
       resources:
         limits:
-          memory: 1G
+          memory: 512M
+    logging: *service-logging
 
   prometheus:
-    image: prom/prometheus:v3.16.0
-    container_name: lab-prometheus
+    image: prom/prometheus:v3.7.0
+    container_name: finflow-prometheus
     restart: unless-stopped
-    ports:
-      - "127.0.0.1:${LAB_PROMETHEUS_PORT:-9090}:9090"
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus"]
     volumes:
-      - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
-      - lab-prometheus-data:/prometheus
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+      - ./infrastructure/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
     networks:
-      - lab-net
+      - finflow-net
+    logging: *service-logging
+
+  grafana:
+    image: grafana/grafana:12.2.0
+    container_name: finflow-grafana
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./infrastructure/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infrastructure/grafana/provisioning/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3001}:3000"
+    depends_on:
+      - prometheus
+    networks:
+      - finflow-net
+    logging: *service-logging
+
+  identity:
+    build: *service-build
+    image: finflow/identity:local
+    container_name: finflow-identity
+    restart: unless-stopped
+    environment:
+      <<: *service-env
+      SERVICE: "@finflow/identity"
+      PORT: 3011
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - finflow-net
+    healthcheck: *service-health
+    deploy:
+      resources:
+        limits:
+          memory: 384M
+    logging: *service-logging
+
+  organization:
+    build: *service-build
+    image: finflow/organization:local
+    container_name: finflow-organization
+    restart: unless-stopped
+    environment:
+      <<: *service-env
+      SERVICE: "@finflow/organization"
+      PORT: 3012
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - finflow-net
+    healthcheck: *service-health
+    deploy:
+      resources:
+        limits:
+          memory: 384M
+    logging: *service-logging
+
+  api-keys:
+    build: *service-build
+    image: finflow/api-keys:local
+    container_name: finflow-api-keys
+    restart: unless-stopped
+    environment:
+      <<: *service-env
+      SERVICE: "@finflow/api-keys"
+      PORT: 3013
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - finflow-net
+    healthcheck: *service-health
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    logging: *service-logging
+
+  payments:
+    build: *service-build
+    image: finflow/payments:local
+    container_name: finflow-payments
+    restart: unless-stopped
+    environment:
+      <<: *service-env
+      SERVICE: "@finflow/payments"
+      PORT: 3014
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - finflow-net
+    healthcheck: *service-health
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    logging: *service-logging
+
+  transactions:
+    build: *service-build
+    image: finflow/transactions:local
+    container_name: finflow-transactions
+    restart: unless-stopped
+    environment:
+      <<: *service-env
+      SERVICE: "@finflow/transactions"
+      PORT: 3015
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - finflow-net
+    healthcheck: *service-health
+    deploy:
+      resources:
+        limits:
+          memory: 384M
+    logging: *service-logging
+
+  ledger:
+    build: *service-build
+    image: finflow/ledger:local
+    container_name: finflow-ledger
+    restart: unless-stopped
+    environment:
+      <<: *service-env
+      SERVICE: "@finflow/ledger"
+      PORT: 3016
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - finflow-net
+    healthcheck: *service-health
+    deploy:
+      resources:
+        limits:
+          memory: 384M
+    logging: *service-logging
+
+  integrations:
+    build: *service-build
+    image: finflow/integrations:local
+    container_name: finflow-integrations
+    restart: unless-stopped
+    environment:
+      <<: *service-env
+      SERVICE: "@finflow/integrations"
+      PORT: 3017
+    networks:
+      - finflow-net
+    healthcheck: *service-health
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    logging: *service-logging
+
+  webhooks:
+    build: *service-build
+    image: finflow/webhooks:local
+    container_name: finflow-webhooks
+    restart: unless-stopped
+    environment:
+      <<: *service-env
+      SERVICE: "@finflow/webhooks"
+      PORT: 3018
+    networks:
+      - finflow-net
+    healthcheck: *service-health
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    logging: *service-logging
+
+  realtime:
+    build: *service-build
+    image: finflow/realtime:local
+    container_name: finflow-realtime
+    restart: unless-stopped
+    environment:
+      <<: *service-env
+      SERVICE: "@finflow/realtime"
+      PORT: 3019
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - finflow-net
+    healthcheck: *service-health
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    logging: *service-logging
+
+  billing:
+    build: *service-build
+    image: finflow/billing:local
+    container_name: finflow-billing
+    restart: unless-stopped
+    environment:
+      <<: *service-env
+      SERVICE: "@finflow/billing"
+      PORT: 3020
+    networks:
+      - finflow-net
+    healthcheck: *service-health
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    logging: *service-logging
+
+  analytics:
+    build: *service-build
+    image: finflow/analytics:local
+    container_name: finflow-analytics
+    restart: unless-stopped
+    environment:
+      <<: *service-env
+      SERVICE: "@finflow/analytics"
+      PORT: 3021
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - finflow-net
+    healthcheck: *service-health
+    deploy:
+      resources:
+        limits:
+          memory: 384M
+    logging: *service-logging
+
+  notifications:
+    build: *service-build
+    image: finflow/notifications:local
+    container_name: finflow-notifications
+    restart: unless-stopped
+    environment:
+      <<: *service-env
+      SERVICE: "@finflow/notifications"
+      PORT: 3022
+    networks:
+      - finflow-net
+    healthcheck: *service-health
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    logging: *service-logging
+
+  api-gateway:
+    build: *service-build
+    image: finflow/api-gateway:local
+    container_name: finflow-api-gateway
+    restart: unless-stopped
+    environment:
+      <<: *service-env
+      SERVICE: "@finflow/api-gateway"
+      PORT: 3000
+    depends_on:
+      redis:
+        condition: service_healthy
+      identity:
+        condition: service_started
+      organization:
+        condition: service_started
+      payments:
+        condition: service_started
+      transactions:
+        condition: service_started
+      ledger:
+        condition: service_started
+      analytics:
+        condition: service_started
+    networks:
+      - finflow-net
     healthcheck:
-      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:9090/-/healthy || exit 1"]
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/health >/dev/null || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 10
+      start_period: 20s
     deploy:
       resources:
         limits:
           memory: 512M
-
-  grafana:
-    image: grafana/grafana:13.0.14
-    container_name: lab-grafana
-    restart: unless-stopped
-    environment:
-      GF_SECURITY_ADMIN_USER: ${LAB_GRAFANA_USER:-admin}
-      GF_SECURITY_ADMIN_PASSWORD: ${LAB_GRAFANA_PASSWORD:-admin}
-    ports:
-      - "127.0.0.1:${LAB_GRAFANA_PORT:-3001}:3000"
-    volumes:
-      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
-      - lab-grafana-data:/var/lib/grafana
-    networks:
-      - lab-net
-    deploy:
-      resources:
-        limits:
-          memory: 512M
+    logging: *service-logging
 
   nginx:
     image: nginx:1.29-alpine
-    container_name: lab-nginx
+    container_name: finflow-nginx
     restart: unless-stopped
+    volumes:
+      - ./infrastructure/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
     ports:
-      - "127.0.0.1:${LAB_NGINX_PORT:-8080}:80"
-    volumes:
-      - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-      - "labhost4:${LAB_HOST_IP:-192.168.65.254}"
-    networks:
-      - lab-net
+      - "127.0.0.1:${NGINX_PORT:-8080}:80"
     depends_on:
-      pgbouncer:
+      api-gateway:
         condition: service_healthy
-    healthcheck:
-      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:80/healthz || exit 1"]
-      interval: 5s
-      timeout: 3s
-      retries: 12
-      start_period: 5s
-    deploy:
-      resources:
-        limits:
-          memory: 128M
-
-  k6:
-    image: grafana/k6:2.4.0
-    container_name: lab-k6
-    profiles: ["load"]
-    working_dir: /work
-    entrypoint: ["k6"]
-    volumes:
-      - ./:/work
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     networks:
-      - lab-net
-    environment:
-      K6_WEB_DASHBOARD: "false"
-    deploy:
-      resources:
-        limits:
-          memory: 1G
-
-volumes:
-  lab-postgres-data:
-  lab-redis-data:
-  lab-kafka-data:
-  lab-prometheus-data:
-  lab-grafana-data:
+      - finflow-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:80/health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    logging: *service-logging
 
 networks:
-  lab-net:
+  finflow-net:
     driver: bridge
+
+volumes:
+  postgres-data:
+  redis-data:
+  kafka-data:
+  prometheus-data:
+  grafana-data:

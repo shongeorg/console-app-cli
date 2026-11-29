@@ -10,11 +10,11 @@ import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { formatError } from "../lib/errors";
 
-const DEFAULT_HISTORY_FILE = join(homedir(), ".console-app-cli-history");
+const DEFAULT_HISTORY_FILE = join(homedir(), ".finflow-cli-history");
 export const MAX_HISTORY = 1000;
 
 export function getHistoryFile(): string {
-  return process.env.LAB_CLI_HISTORY_FILE || DEFAULT_HISTORY_FILE;
+  return process.env.FINFLOW_CLI_HISTORY_FILE || DEFAULT_HISTORY_FILE;
 }
 
 function quarantine(file: string): void {

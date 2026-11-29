@@ -1,5 +1,5 @@
 import { getCommand, getCommandsInfo } from "./commands";
-import { LabApiClient } from "./lib/api";
+import { FinFlowApiClient } from "./lib/api";
 import { formatError } from "./lib/errors";
 import { createInputController } from "./lib/input";
 import { createShutdownController } from "./lib/shutdown";
@@ -7,7 +7,7 @@ import { createCommandCompleter } from "./utils/completion";
 import { dd } from "./utils/dd";
 import { loadHistory, saveToHistory } from "./utils/history";
 
-const client = new LabApiClient();
+const client = new FinFlowApiClient();
 const commandInfo = getCommandsInfo();
 let history = loadHistory();
 let exitRequested = false;
@@ -54,12 +54,12 @@ async function dispatch(line: string): Promise<number> {
 async function runInteractive(): Promise<void> {
   const tokens = commandInfo.flatMap((command) => [command.name, ...command.aliases]);
   const io = createInputController({
-    prompt: " \x1b[36mlab>\x1b[0m ",
+    prompt: " \x1b[36mfinflow>\x1b[0m ",
     completer: createCommandCompleter(tokens),
   });
   input = io;
 
-  dd.heading("Distributed Systems Lab CLI");
+  dd.heading("FinFlow CLI");
   dd.hint("Type 'help' for commands, 'exit' to quit");
   if (history.length > 0) dd.debug(`History loaded: ${history.length} commands`);
   console.log();

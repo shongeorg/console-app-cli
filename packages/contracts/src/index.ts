@@ -1,113 +1,151 @@
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 
-export const CONTRACT_VERSION = 1;
-
-export const currencies = ["USD", "EUR", "GBP"] as const;
-export const currencySchema = z.enum(currencies);
-export type Currency = z.infer<typeof currencySchema>;
-
-const id = z.string().min(1).max(128);
-const minorAmount = z.string().regex(/^\d+$/, "must be a non-negative integer minor amount");
-const positiveMinorAmount = z
-  .string()
-  .regex(/^[1-9]\d*$/, "must be a positive integer minor amount");
-const isoDate = z.string().datetime({ offset: true });
-
-export const createAccountRequestSchema = z.object({
-  customerId: id,
-  currency: currencySchema,
-  initialBalanceMinor: minorAmount,
-});
-export type CreateAccountRequest = z.infer<typeof createAccountRequestSchema>;
-
-export const createTransferRequestSchema = z.object({
-  sourceWalletId: id,
-  destinationWalletId: id,
-  amountMinor: positiveMinorAmount,
-  currency: currencySchema,
-  correlationId: z.string().min(1).max(128).optional(),
-});
-export type CreateTransferRequest = z.infer<typeof createTransferRequestSchema>;
-
-export const loadSetupSchema = z.object({
-  wallets: z.coerce.number().int().min(1).max(10000).default(200),
-  seed: z.coerce.number().int().default(20261129),
-  openingBalanceMinor: z
-    .string()
-    .regex(/^[1-9]\d*$/, "must be a positive integer minor amount")
-    .default("1000000000000"),
-});
-export type LoadSetupRequest = z.infer<typeof loadSetupSchema>;
-
-export const transferQuerySchema = z.object({
-  status: z.enum(["posted", "failed"]).optional(),
-  limit: z.coerce.number().int().min(1).max(100).default(20),
-});
-
-const envelope = {
-  eventId: id,
-  version: z.literal(CONTRACT_VERSION),
-  occurredAt: isoDate,
-  correlationId: id,
-};
-
-export const accountCreatedEventSchema = z.object({
-  ...envelope,
-  eventType: z.literal("account.created.v1"),
-  accountId: id,
-  walletId: id,
-  currency: currencySchema,
-});
-export type AccountCreatedEvent = z.infer<typeof accountCreatedEventSchema>;
-
-export const transferPostedEventSchema = z.object({
-  ...envelope,
-  eventType: z.literal("transfer.posted.v1"),
-  transferId: id,
-  sourceWalletId: id,
-  destinationWalletId: id,
-  amountMinor: positiveMinorAmount,
-  currency: currencySchema,
-});
-export type TransferPostedEvent = z.infer<typeof transferPostedEventSchema>;
-
-export const transferFailedEventSchema = z.object({
-  ...envelope,
-  eventType: z.literal("transfer.failed.v1"),
-  transferId: id,
-  sourceWalletId: id,
-  destinationWalletId: id,
-  amountMinor: positiveMinorAmount,
-  currency: currencySchema,
-  reason: z.string().min(1).max(200),
-});
-export type TransferFailedEvent = z.infer<typeof transferFailedEventSchema>;
-
-export const domainEventSchema = z.discriminatedUnion("eventType", [
-  accountCreatedEventSchema,
-  transferPostedEventSchema,
-  transferFailedEventSchema,
-]);
-export type DomainEvent = z.infer<typeof domainEventSchema>;
-
-export type EventType = DomainEvent["eventType"];
-
-export const EVENT_TOPICS = {
-  "account.created.v1": "lab.accounts.v1",
-  "transfer.posted.v1": "lab.transfers.v1",
-  "transfer.failed.v1": "lab.transfers.v1",
+export const errorCodes = {
+  VALIDATION_ERROR: "VALIDATION_ERROR",
+  UNAUTHORIZED: "UNAUTHORIZED",
+  FORBIDDEN: "FORBIDDEN",
+  NOT_FOUND: "NOT_FOUND",
+  CONFLICT: "CONFLICT",
+  IDEMPOTENCY_CONFLICT: "IDEMPOTENCY_CONFLICT",
+  INSUFFICIENT_FUNDS: "INSUFFICIENT_FUNDS",
+  SERVICE_UNAVAILABLE: "SERVICE_UNAVAILABLE",
+  NOT_IMPLEMENTED: "NOT_IMPLEMENTED",
+  INTERNAL: "INTERNAL",
 } as const;
 
-export function eventPartitionKey(event: DomainEvent): string {
-  switch (event.eventType) {
-    case "account.created.v1":
-      return event.accountId;
-    case "transfer.posted.v1":
-    case "transfer.failed.v1":
-      return event.transferId;
-  }
+export type ErrorCode = (typeof errorCodes)[keyof typeof errorCodes];
+
+const amountMinor = z
+  .string()
+  .regex(/^\d+$/, "amountMinor must be an integer string in minor currency units")
+  .refine((value) => BigInt(value) > 0n, "amountMinor must be greater than zero");
+
+const currency = z.string().regex(/^[A-Z]{3}$/, "currency must be a 3-letter uppercase ISO code");
+
+export const registerRequestSchema = z.object({
+  email: z.string().email(),
+  password: z.string().min(12, "password must contain at least 12 characters"),
+  fullName: z.string().min(1).max(120).optional(),
+});
+
+export const loginRequestSchema = z.object({
+  email: z.string().email(),
+  password: z.string().min(1),
+});
+
+export const organizationCreateSchema = z.object({
+  name: z.string().min(1).max(160),
+  slug: z
+    .string()
+    .min(2)
+    .max(64)
+    .regex(/^[a-z0-9-]+$/, "slug must contain lowercase letters, digits and hyphens"),
+});
+
+export const paymentCreateSchema = z.object({
+  sourceAccountId: z.string().min(1),
+  destinationAccountId: z.string().min(1),
+  amountMinor,
+  currency,
+  description: z.string().max(280).optional(),
+  idempotencyKey: z.string().min(8).max(128).optional(),
+});
+
+export const paymentListQuerySchema = z.object({
+  status: z.enum(["pending", "completed", "failed", "refunded"]).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+
+export const transactionListQuerySchema = z.object({
+  status: z.enum(["pending", "posted", "failed", "reversed"]).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+
+export const ledgerAccountCreateSchema = z.object({
+  ownerId: z.string().min(1),
+  currency,
+  type: z.enum(["asset", "liability", "equity", "income", "expense"]),
+  name: z.string().min(1).max(160),
+});
+
+export const ledgerEntryListQuerySchema = z.object({
+  accountId: z.string().min(1),
+  limit: z.coerce.number().int().min(1).max(200).default(20),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+
+export const paginationSchema = z.object({
+  limit: z.number().int().min(1),
+  offset: z.number().int().min(0),
+  total: z.number().int().min(0),
+});
+
+export const apiSuccessSchema = <T extends z.ZodType>(data: T) =>
+  z.object({
+    success: z.literal(true),
+    data,
+    meta: z.object({
+      requestId: z.string(),
+      timestamp: z.string(),
+    }),
+  });
+
+export const apiErrorSchema = z.object({
+  success: z.literal(false),
+  error: z.object({
+    code: z.string(),
+    message: z.string(),
+    details: z.unknown().optional(),
+  }),
+  meta: z.object({
+    requestId: z.string(),
+    timestamp: z.string(),
+  }),
+});
+
+export type RegisterRequest = z.infer<typeof registerRequestSchema>;
+export type LoginRequest = z.infer<typeof loginRequestSchema>;
+export type OrganizationCreate = z.infer<typeof organizationCreateSchema>;
+export type PaymentCreate = z.infer<typeof paymentCreateSchema>;
+export type PaymentListQuery = z.infer<typeof paymentListQuerySchema>;
+export type TransactionListQuery = z.infer<typeof transactionListQuerySchema>;
+export type LedgerAccountCreate = z.infer<typeof ledgerAccountCreateSchema>;
+export type LedgerEntryListQuery = z.infer<typeof ledgerEntryListQuerySchema>;
+
+export type ApiSuccess<T> = {
+  success: true;
+  data: T;
+  meta: { requestId: string; timestamp: string };
+};
+
+export type ApiFailure = {
+  success: false;
+  error: { code: string; message: string; details?: unknown };
+  meta: { requestId: string; timestamp: string };
+};
+
+export type ApiEnvelope<T> = ApiSuccess<T> | ApiFailure;
+
+export function success<T>(data: T, requestId: string = randomUUID()): ApiSuccess<T> {
+  return {
+    success: true,
+    data,
+    meta: { requestId, timestamp: new Date().toISOString() },
+  };
 }
 
-export function parseDomainEvent(value: unknown): DomainEvent {
-  return domainEventSchema.parse(value);
+export function failure(
+  code: string,
+  message: string,
+  requestId: string = randomUUID(),
+  details?: unknown,
+): ApiFailure {
+  return {
+    success: false,
+    error: details === undefined ? { code, message } : { code, message, details },
+    meta: { requestId, timestamp: new Date().toISOString() },
+  };
 }

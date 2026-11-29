@@ -1,12 +1,17 @@
-import { createTransferRequestSchema, loadSetupSchema } from "@lab/contracts";
-import type { EntryView, PostingView, TransferView } from "../lib/api";
+import { ledgerAccountCreateSchema, paymentCreateSchema } from "@finflow/contracts";
+import type { LedgerAccountView, LedgerEntryView, PaymentView, TransactionView } from "../lib/api";
 import { BaseCommand, type CommandContext } from "./BaseCommand";
 
-export class TransferCommand extends BaseCommand {
-  static readonly name = "transfer";
-  static readonly description = "Submit an idempotent money transfer";
+function limitFrom(value: string | undefined, fallback: number, max: number): number | null {
+  const parsed = Number(value ?? String(fallback));
+  return Number.isSafeInteger(parsed) && parsed >= 1 && parsed <= max ? parsed : null;
+}
+
+export class PaymentCommand extends BaseCommand {
+  static readonly name = "payment";
+  static readonly description = "Create an idempotent payment";
   static readonly usage =
-    'transfer {"sourceWalletId":"...","destinationWalletId":"...","amountMinor":"100","currency":"USD"}';
+    'payment {"organizationId":"...","sourceAccountId":"...","destinationAccountId":"...","amountMinor":"1000","currency":"USD"}';
   static readonly aliases = ["pay", "send"] as const;
 
   async execute(
@@ -16,13 +21,10 @@ export class TransferCommand extends BaseCommand {
   ): Promise<number | undefined> {
     const data = this.parseJson(raw);
     if (!data) return 1;
-    const parsed = createTransferRequestSchema.safeParse({
-      sourceWalletId: data.sourceWalletId,
-      destinationWalletId: data.destinationWalletId,
-      amountMinor: data.amountMinor,
-      currency: data.currency,
-      correlationId: data.correlationId,
-    });
+    const organizationId = this.requireString(data.organizationId, "organizationId");
+    if (!organizationId) return 1;
+
+    const parsed = paymentCreateSchema.safeParse(data);
     if (!parsed.success) {
       this.reportValidation(parsed.error);
       return 1;
@@ -30,33 +32,81 @@ export class TransferCommand extends BaseCommand {
 
     const idempotencyKey = this.idempotencyKey(data.idempotencyKey);
     const correlationId = this.correlationId(data.correlationId);
-    const { status, body } = await ctx.client.post<TransferView>(
-      "/transfers",
-      { ...parsed.data, correlationId },
+    const { data: payment } = await ctx.client.post<PaymentView>(
+      "/payments",
+      { ...parsed.data, organizationId, idempotencyKey },
       { "idempotency-key": idempotencyKey, "x-correlation-id": correlationId },
     );
 
     this.success(
-      `${status === 201 ? "Submitted" : "Accepted"} transfer ${body.id} (${body.state})`,
+      `${payment.replayed ? "Replayed" : "Created"} payment ${payment.id} (${payment.status})`,
     );
     this.printTable([
-      { Field: "id", Value: body.id },
-      { Field: "state", Value: body.state },
-      { Field: "amountMinor", Value: body.amountMinor },
-      { Field: "currency", Value: body.currency },
-      { Field: "source", Value: body.sourceWalletId },
-      { Field: "destination", Value: body.destinationWalletId },
-      { Field: "idempotencyKey", Value: body.idempotencyKey },
-      { Field: "correlationId", Value: body.correlationId },
-      { Field: "failureReason", Value: body.failureReason ?? "-" },
+      { Field: "id", Value: payment.id },
+      { Field: "status", Value: payment.status },
+      { Field: "amountMinor", Value: payment.amountMinor },
+      { Field: "currency", Value: payment.currency },
+      { Field: "sourceAccountId", Value: payment.sourceAccountId },
+      { Field: "destinationAccountId", Value: payment.destinationAccountId },
+      { Field: "idempotencyKey", Value: payment.idempotencyKey },
+      { Field: "correlationId", Value: payment.correlationId },
     ]);
   }
 }
 
-export class TransferByIdCommand extends BaseCommand {
-  static readonly name = "show-transfer";
-  static readonly description = "Read a transfer by id";
-  static readonly usage = "show-transfer <transferId>";
+export class PaymentByIdCommand extends BaseCommand {
+  static readonly name = "show-payment";
+  static readonly description = "Read a payment by id";
+  static readonly usage = "show-payment <paymentId>";
+  static readonly aliases = ["pmt"] as const;
+
+  async execute(
+    args: readonly string[],
+    _raw: string,
+    ctx: CommandContext,
+  ): Promise<number | undefined> {
+    const id = this.requireArg(args, 0, "paymentId");
+    if (!id) return 1;
+    const { data } = await ctx.client.get<PaymentView>(`/payments/${encodeURIComponent(id)}`);
+    this.printTable([
+      { Field: "id", Value: data.id },
+      { Field: "status", Value: data.status },
+      { Field: "amountMinor", Value: data.amountMinor },
+      { Field: "currency", Value: data.currency },
+      { Field: "organizationId", Value: data.organizationId },
+      { Field: "createdAt", Value: data.createdAt },
+    ]);
+  }
+}
+
+export class PaymentsCommand extends BaseCommand {
+  static readonly name = "payments";
+  static readonly description = "List payments for an organization";
+  static readonly usage = "payments <organizationId> [limit]";
+  static readonly aliases = ["pays"] as const;
+
+  async execute(
+    args: readonly string[],
+    _raw: string,
+    ctx: CommandContext,
+  ): Promise<number | undefined> {
+    const organizationId = this.requireArg(args, 0, "organizationId");
+    if (!organizationId) return 1;
+    const limit = limitFrom(args[1], 20, 100);
+    if (limit === null) {
+      this.error("limit must be an integer between 1 and 100");
+      return 1;
+    }
+    const query = new URLSearchParams({ organizationId, limit: String(limit) });
+    const { data } = await ctx.client.get<{ items: PaymentView[] }>(`/payments?${query}`);
+    this.printTable(data.items);
+  }
+}
+
+export class TransactionCommand extends BaseCommand {
+  static readonly name = "transaction";
+  static readonly description = "Read a transaction by id";
+  static readonly usage = "transaction <transactionId>";
   static readonly aliases = ["tx"] as const;
 
   async execute(
@@ -64,168 +114,53 @@ export class TransferByIdCommand extends BaseCommand {
     _raw: string,
     ctx: CommandContext,
   ): Promise<number | undefined> {
-    const id = this.requireArg(args, 0, "transferId");
+    const id = this.requireArg(args, 0, "transactionId");
     if (!id) return 1;
-    const { body } = await ctx.client.get<TransferView>(`/transfers/${encodeURIComponent(id)}`);
+    const { data } = await ctx.client.get<TransactionView>(
+      `/transactions/${encodeURIComponent(id)}`,
+    );
     this.printTable([
-      { Field: "id", Value: body.id },
-      { Field: "state", Value: body.state },
-      { Field: "amountMinor", Value: body.amountMinor },
-      { Field: "currency", Value: body.currency },
-      { Field: "source", Value: body.sourceWalletId },
-      { Field: "destination", Value: body.destinationWalletId },
-      { Field: "idempotencyKey", Value: body.idempotencyKey },
-      { Field: "correlationId", Value: body.correlationId },
-      { Field: "postedAt", Value: "postedAt" in body ? String(body.postedAt) : "-" },
-      { Field: "failureReason", Value: body.failureReason ?? "-" },
+      { Field: "id", Value: data.id },
+      { Field: "status", Value: data.status },
+      { Field: "paymentId", Value: data.paymentId ?? "-" },
+      { Field: "amountMinor", Value: data.amountMinor },
+      { Field: "currency", Value: data.currency },
+      { Field: "correlationId", Value: data.correlationId },
+      { Field: "createdAt", Value: data.createdAt },
     ]);
   }
 }
 
-export class TransfersCommand extends BaseCommand {
-  static readonly name = "transfers";
-  static readonly description = "List recent transfers";
-  static readonly usage = "transfers [posted|failed] [limit]";
-  static readonly aliases = ["txs", "list-transfers"] as const;
+export class TransactionsCommand extends BaseCommand {
+  static readonly name = "transactions";
+  static readonly description = "List transactions for an organization";
+  static readonly usage = "transactions <organizationId> [limit]";
+  static readonly aliases = ["txs"] as const;
 
   async execute(
     args: readonly string[],
     _raw: string,
     ctx: CommandContext,
   ): Promise<number | undefined> {
-    const status = args[0];
-    const limitRaw = args[1] ?? "20";
-    const limit = Number(limitRaw);
-    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+    const organizationId = this.requireArg(args, 0, "organizationId");
+    if (!organizationId) return 1;
+    const limit = limitFrom(args[1], 20, 100);
+    if (limit === null) {
       this.error("limit must be an integer between 1 and 100");
       return 1;
     }
-    if (status && status !== "posted" && status !== "failed") {
-      this.error("status must be posted or failed");
-      return 1;
-    }
-    const query = new URLSearchParams({ limit: String(limit) });
-    if (status) query.set("status", status);
-    const { body } = await ctx.client.get<{ items: TransferView[] }>(`/transfers?${query}`);
-    this.printTable(
-      body.items.map((item) => ({
-        id: item.id,
-        state: item.state,
-        amountMinor: item.amountMinor,
-        currency: item.currency,
-        source: item.sourceWalletId,
-        destination: item.destinationWalletId,
-        createdAt: "createdAt" in item ? String(item.createdAt) : "-",
-      })),
-    );
+    const query = new URLSearchParams({ organizationId, limit: String(limit) });
+    const { data } = await ctx.client.get<{ items: TransactionView[] }>(`/transactions?${query}`);
+    this.printTable(data.items);
   }
 }
 
-export class PostingCommand extends BaseCommand {
-  static readonly name = "posting";
-  static readonly description = "Show the double-entry posting for a transfer";
-  static readonly usage = "posting <transferId>";
-  static readonly aliases = ["ledger"] as const;
-
-  async execute(
-    args: readonly string[],
-    _raw: string,
-    ctx: CommandContext,
-  ): Promise<number | undefined> {
-    const id = this.requireArg(args, 0, "transferId");
-    if (!id) return 1;
-    const { body } = await ctx.client.get<PostingView>(
-      `/ledger/transfers/${encodeURIComponent(id)}`,
-    );
-    this.printTable([
-      { Field: "transferId", Value: body.transferId },
-      { Field: "amountMinor", Value: body.amountMinor },
-      { Field: "currency", Value: body.currency },
-      { Field: "debitEntryId", Value: body.debitEntryId },
-      { Field: "creditEntryId", Value: body.creditEntryId },
-    ]);
-    if (body.entries.length === 0) {
-      this.warn("No ledger entries found");
-      return;
-    }
-    this.printTable(
-      body.entries.map((entry: EntryView) => ({
-        id: entry.id,
-        side: entry.side,
-        walletId: entry.walletId,
-        amountMinor: entry.amountMinor,
-        currency: entry.currency,
-      })),
-    );
-  }
-}
-
-export class EntriesCommand extends BaseCommand {
-  static readonly name = "entries";
-  static readonly description = "List ledger entries for a wallet";
-  static readonly usage = "entries <walletId> [limit]";
-  static readonly aliases = ["ledger-entries"] as const;
-
-  async execute(
-    args: readonly string[],
-    _raw: string,
-    ctx: CommandContext,
-  ): Promise<number | undefined> {
-    const id = this.requireArg(args, 0, "walletId");
-    if (!id) return 1;
-    const limit = Number(args[1] ?? "20");
-    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200) {
-      this.error("limit must be an integer between 1 and 200");
-      return 1;
-    }
-    const { body } = await ctx.client.get<{ items: EntryView[] }>(
-      `/ledger/wallets/${encodeURIComponent(id)}/entries?limit=${limit}`,
-    );
-    this.printTable(
-      body.items.map((entry) => ({
-        id: entry.id,
-        transferId: entry.transferId,
-        side: entry.side,
-        amountMinor: entry.amountMinor,
-        currency: entry.currency,
-      })),
-    );
-  }
-}
-
-export class AnalyticsCommand extends BaseCommand {
-  static readonly name = "analytics";
-  static readonly description = "Read the DynamoDB wallet projection";
-  static readonly usage = "analytics <walletId> [limit] [day]";
-  static readonly aliases = ["projection"] as const;
-
-  async execute(
-    args: readonly string[],
-    _raw: string,
-    ctx: CommandContext,
-  ): Promise<number | undefined> {
-    const id = this.requireArg(args, 0, "walletId");
-    if (!id) return 1;
-    const query = new URLSearchParams({ limit: args[1] ?? "20" });
-    if (args[2]) query.set("day", args[2]);
-    const { body } = await ctx.client.get<{ items: Record<string, unknown>[] }>(
-      `/analytics/wallets/${encodeURIComponent(id)}?${query}`,
-    );
-    this.printTable(
-      body.items.map((item) =>
-        Object.fromEntries(
-          Object.entries(item).map(([key, value]) => [key, value === null ? "-" : String(value)]),
-        ),
-      ),
-    );
-  }
-}
-
-export class SetupCommand extends BaseCommand {
-  static readonly name = "setup";
-  static readonly description = "Create deterministic synthetic wallets for experiments";
-  static readonly usage = 'setup {"wallets":4,"seed":12345,"openingBalanceMinor":"1000000000000"}';
-  static readonly aliases = ["fixture"] as const;
+export class CreateLedgerAccountCommand extends BaseCommand {
+  static readonly name = "ledger-account";
+  static readonly description = "Create a ledger account";
+  static readonly usage =
+    'ledger-account {"organizationId":"...","ownerId":"...","name":"Wallet","currency":"USD","type":"asset"}';
+  static readonly aliases = ["account"] as const;
 
   async execute(
     _args: readonly string[],
@@ -234,13 +169,94 @@ export class SetupCommand extends BaseCommand {
   ): Promise<number | undefined> {
     const data = this.parseJson(raw);
     if (!data) return 1;
-    const parsed = loadSetupSchema.safeParse(data);
+    const organizationId = this.requireString(data.organizationId, "organizationId");
+    if (!organizationId) return 1;
+    const parsed = ledgerAccountCreateSchema.safeParse(data);
     if (!parsed.success) {
       this.reportValidation(parsed.error);
       return 1;
     }
-    const { body } = await ctx.client.post<{ walletIds: string[] }>("/load/setup", parsed.data);
-    this.success(`Created ${body.walletIds.length} synthetic wallets`);
-    this.printTable(body.walletIds.map((walletId, index) => ({ "#": index + 1, walletId })));
+
+    const { data: account } = await ctx.client.post<LedgerAccountView>("/ledger/accounts", {
+      ...parsed.data,
+      organizationId,
+    });
+    this.success(`Created ledger account ${account.name} (${account.id})`);
+    this.printTable([
+      { Field: "id", Value: account.id },
+      { Field: "name", Value: account.name },
+      { Field: "type", Value: account.type },
+      { Field: "currency", Value: account.currency },
+      { Field: "organizationId", Value: account.organizationId },
+    ]);
+  }
+}
+
+export class LedgerAccountsCommand extends BaseCommand {
+  static readonly name = "ledger-accounts";
+  static readonly description = "List ledger accounts for an organization";
+  static readonly usage = "ledger-accounts <organizationId> [limit]";
+  static readonly aliases = ["accounts"] as const;
+
+  async execute(
+    args: readonly string[],
+    _raw: string,
+    ctx: CommandContext,
+  ): Promise<number | undefined> {
+    const organizationId = this.requireArg(args, 0, "organizationId");
+    if (!organizationId) return 1;
+    const limit = limitFrom(args[1], 20, 100);
+    if (limit === null) {
+      this.error("limit must be an integer between 1 and 100");
+      return 1;
+    }
+    const query = new URLSearchParams({ organizationId, limit: String(limit) });
+    const { data } = await ctx.client.get<{ items: LedgerAccountView[] }>(
+      `/ledger/accounts?${query}`,
+    );
+    this.printTable(data.items);
+  }
+}
+
+export class EntriesCommand extends BaseCommand {
+  static readonly name = "entries";
+  static readonly description = "List ledger entries for an account";
+  static readonly usage = "entries <accountId> [limit]";
+  static readonly aliases = ["ledger"] as const;
+
+  async execute(
+    args: readonly string[],
+    _raw: string,
+    ctx: CommandContext,
+  ): Promise<number | undefined> {
+    const accountId = this.requireArg(args, 0, "accountId");
+    if (!accountId) return 1;
+    const limit = limitFrom(args[1], 20, 200);
+    if (limit === null) {
+      this.error("limit must be an integer between 1 and 200");
+      return 1;
+    }
+    const query = new URLSearchParams({ accountId, limit: String(limit) });
+    const { data } = await ctx.client.get<{ items: LedgerEntryView[] }>(`/ledger/entries?${query}`);
+    this.printTable(data.items);
+  }
+}
+
+export class AnalyticsCommand extends BaseCommand {
+  static readonly name = "analytics";
+  static readonly description = "Read FinFlow analytics overview";
+  static readonly usage = "analytics";
+  static readonly aliases = ["stats"] as const;
+
+  async execute(
+    _args: readonly string[],
+    _raw: string,
+    ctx: CommandContext,
+  ): Promise<number | undefined> {
+    const { data } = await ctx.client.get<Record<string, unknown>>("/analytics/overview");
+    this.printTable(
+      Object.entries(data).map(([key, value]) => ({ Field: key, Value: String(value) })),
+    );
+    return 0;
   }
 }

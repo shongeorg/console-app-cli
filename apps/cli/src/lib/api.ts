@@ -1,100 +1,135 @@
-import { assertLocalUrl, env } from "@lab/config";
+import { assertLocalUrl, env } from "@finflow/config";
+import type { ApiEnvelope } from "@finflow/contracts";
 
-export type AccountView = {
+export type UserView = {
   id: string;
-  customerId: string;
-  currency: string;
+  email: string;
+  fullName: string | null;
   status: string;
   createdAt: string;
 };
 
-export type WalletView = {
+export type AuthResult = { user: UserView; accessToken: string };
+
+export type OrganizationView = {
   id: string;
-  accountId: string;
-  currency: string;
-  balanceMinor: string;
-  version: number;
+  ownerId: string;
+  name: string;
+  slug: string;
+  status: string;
+  createdAt: string;
 };
 
-export type TransferView = {
+export type PaymentView = {
   id: string;
-  idempotencyKey: string;
-  sourceWalletId: string;
-  destinationWalletId: string;
+  organizationId: string;
+  sourceAccountId: string;
+  destinationAccountId: string;
   amountMinor: string;
   currency: string;
-  state: "pending" | "posted" | "failed";
+  description: string | null;
+  status: string;
+  idempotencyKey: string;
   correlationId: string;
-  failureReason: string | null;
+  replayed: boolean;
   createdAt: string;
   updatedAt: string;
-  postedAt: string | null;
 };
 
-export type EntryView = {
+export type TransactionView = {
   id: string;
-  transferId: string;
-  walletId: string;
+  paymentId: string | null;
+  organizationId: string;
+  amountMinor: string;
+  currency: string;
+  status: string;
+  correlationId: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type LedgerAccountView = {
+  id: string;
+  organizationId: string;
+  ownerId: string | null;
+  type: string;
+  currency: string;
+  name: string;
+  status: string;
+  createdAt: string;
+};
+
+export type LedgerEntryView = {
+  id: number;
+  transactionId: string;
+  accountId: string;
   side: "debit" | "credit";
   amountMinor: string;
   currency: string;
-};
-
-export type PostingView = {
-  transferId: string;
-  amountMinor: string;
-  currency: string;
-  debitEntryId: string;
-  creditEntryId: string;
-  entries: EntryView[];
+  createdAt: string;
 };
 
 export type RequestOptions = {
   body?: unknown;
   headers?: Readonly<Record<string, string>>;
+  root?: boolean;
 };
 
-export type ApiResponse<T> = {
+export type ApiResult<T> = {
   status: number;
-  body: T;
+  data: T;
+  meta: { requestId: string; timestamp: string };
 };
 
 export class ApiError extends Error {
   readonly status: number;
+  readonly code: string;
   readonly responseBody: unknown;
 
-  constructor(message: string, status: number, responseBody: unknown) {
+  constructor(message: string, status: number, code: string, responseBody: unknown) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.code = code;
     this.responseBody = responseBody;
   }
 }
 
-export class LabApiClient {
-  readonly baseUrl: string;
+export class FinFlowApiClient {
+  readonly apiUrl: string;
+  readonly rootUrl: string;
 
-  constructor(baseUrl: string = env.LAB_API_URL) {
-    const url = assertLocalUrl(baseUrl, "LAB_API_URL");
-    this.baseUrl = url.toString().replace(/\/$/, "");
+  constructor(baseUrl: string = env.FINFLOW_CLI_API_URL) {
+    const url = assertLocalUrl(baseUrl, "FINFLOW_CLI_API_URL");
+    const normalized = url.toString().replace(/\/$/, "");
+    if (normalized.endsWith("/api/v1")) {
+      this.apiUrl = normalized;
+      this.rootUrl = normalized.slice(0, -"/api/v1".length);
+    } else {
+      this.rootUrl = normalized;
+      this.apiUrl = `${normalized}/api/v1`;
+    }
   }
 
   async request<T>(
     method: string,
     path: string,
     options: RequestOptions = {},
-  ): Promise<ApiResponse<T>> {
+  ): Promise<ApiResult<T>> {
+    const base = options.root ? this.rootUrl : this.apiUrl;
     const headers: Record<string, string> = {
       "content-type": "application/json",
-      accept: "application/json, text/plain",
+      accept: "application/json",
       ...(options.headers ?? {}),
     };
-    const response = await fetch(`${this.baseUrl}${path}`, {
+
+    const response = await fetch(`${base}${path}`, {
       method,
       headers,
       signal: AbortSignal.timeout(15_000),
       ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
     });
+
     const text = await response.text();
     let body: unknown = null;
     if (text) {
@@ -104,29 +139,52 @@ export class LabApiClient {
         body = text;
       }
     }
-    if (!response.ok) {
-      const detail =
-        body && typeof body === "object" && "error" in body
-          ? JSON.stringify((body as { error: unknown }).error)
-          : text.slice(0, 300);
+
+    if (typeof body === "string") {
+      if (!response.ok) throw new ApiError(text.slice(0, 300), response.status, "HTTP_ERROR", body);
+      return {
+        status: response.status,
+        data: body as T,
+        meta: { requestId: "-", timestamp: new Date().toISOString() },
+      };
+    }
+
+    const envelope = body as ApiEnvelope<T> | null;
+    if (!envelope || typeof envelope !== "object" || !("success" in envelope)) {
       throw new ApiError(
-        `${method} ${path} failed with ${response.status}${detail ? `: ${detail}` : ""}`,
+        `Unexpected API response: ${text.slice(0, 200)}`,
         response.status,
+        "INVALID_RESPONSE",
         body,
       );
     }
-    return { status: response.status, body: body as T };
+    if (!envelope.success || !response.ok) {
+      const detail = envelope.success ? "Request failed" : envelope.error.message;
+      const code = envelope.success ? "HTTP_ERROR" : envelope.error.code;
+      throw new ApiError(detail, response.status, code, body);
+    }
+
+    return { status: response.status, data: envelope.data, meta: envelope.meta };
   }
 
-  get<T>(path: string, headers?: Readonly<Record<string, string>>): Promise<ApiResponse<T>> {
-    return this.request<T>("GET", path, headers ? { headers } : {});
+  get<T>(
+    path: string,
+    headers?: Readonly<Record<string, string>>,
+    root = false,
+  ): Promise<ApiResult<T>> {
+    return this.request<T>("GET", path, { root, ...(headers ? { headers } : {}) });
   }
 
   post<T>(
     path: string,
     body: unknown,
     headers?: Readonly<Record<string, string>>,
-  ): Promise<ApiResponse<T>> {
-    return this.request<T>("POST", path, { body, ...(headers ? { headers } : {}) });
+    root = false,
+  ): Promise<ApiResult<T>> {
+    return this.request<T>("POST", path, {
+      body,
+      root,
+      ...(headers ? { headers } : {}),
+    });
   }
 }

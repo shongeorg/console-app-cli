@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { LabApiClient } from "../lib/api";
+import type { FinFlowApiClient } from "../lib/api";
 import { errorIssues, formatError } from "../lib/errors";
 import { dd } from "../utils/dd";
 import { type TableOptions, table } from "../utils/table";
@@ -12,7 +12,7 @@ export type CommandInfo = {
 };
 
 export type CommandContext = {
-  client: LabApiClient;
+  client: FinFlowApiClient;
   commands: readonly CommandInfo[];
   history: readonly string[];
   requestExit: () => void;

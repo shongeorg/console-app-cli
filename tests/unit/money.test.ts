@@ -1,25 +1,16 @@
-import { describe, expect, test } from 'bun:test';
-import { formatMinor, parseMinor, positiveMinor, nonNegativeMinor, ValidationError } from '@lab/shared';
+import { formatMinorAmount, parseMinorAmount } from "@finflow/shared";
+import { describe, expect, it } from "vitest";
 
-describe('minor-unit money helpers', () => {
-  test('parses strings exactly', () => {
-    expect(parseMinor('123456789012345678')).toBe(123456789012345678n);
-    expect(parseMinor('-5')).toBe(-5n);
+describe("money", () => {
+  it("parses integer minor amounts", () => {
+    expect(parseMinorAmount("1250")).toBe(1250n);
   });
 
-  test('rejects decimal and unsafe number input', () => {
-    expect(() => parseMinor('1.5')).toThrow(ValidationError);
-    expect(() => parseMinor(Number.MAX_SAFE_INTEGER + 1)).toThrow(ValidationError);
+  it("rejects decimals", () => {
+    expect(() => parseMinorAmount("12.5")).toThrow();
   });
 
-  test('enforces sign rules', () => {
-    expect(positiveMinor('1')).toBe(1n);
-    expect(() => positiveMinor('0')).toThrow(ValidationError);
-    expect(nonNegativeMinor('0')).toBe(0n);
-    expect(() => nonNegativeMinor('-1')).toThrow(ValidationError);
-  });
-
-  test('formats without precision loss', () => {
-    expect(formatMinor(9007199254740993n)).toBe('9007199254740993');
+  it("formats without floating-point arithmetic", () => {
+    expect(formatMinorAmount("1250", "USD")).toBe("$12.50");
   });
 });

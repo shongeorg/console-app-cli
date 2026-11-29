@@ -1,6 +1,14 @@
 {
-  "name": "@lab/shared",
+  "name": "@finflow/shared",
   "version": "0.1.0",
   "type": "module",
-  "exports": "./src/index.ts"
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "dependencies": {
+    "@finflow/config": "workspace:*",
+    "@finflow/logger": "workspace:*",
+    "@finflow/observability": "workspace:*",
+    "ioredis": "5.11.1",
+    "moleculer": "0.15.2"
+  }
 }

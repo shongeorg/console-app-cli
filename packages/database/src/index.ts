@@ -1,3 +1,2 @@
-export * from "./client";
-export * from "./dynamodb";
-export * from "./schema";
+export * from "./client.js";
+export * from "./schema/index.js";

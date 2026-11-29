@@ -1,0 +1,37 @@
+{
+  "uid": "finflow-overview",
+  "title": "FinFlow Overview",
+  "tags": ["finflow", "moleculer"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "10s",
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "HTTP requests",
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 0 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(increase(finflow_http_requests_total[5m]))",
+          "datasource": { "type": "prometheus", "uid": "finflow-prometheus" }
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Moleculer action p95",
+      "gridPos": { "h": 8, "w": 16, "x": 8, "y": 0 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le, action) (rate(finflow_moleculer_action_duration_seconds_bucket[5m])))",
+          "datasource": { "type": "prometheus", "uid": "finflow-prometheus" }
+        }
+      ]
+    }
+  ]
+}

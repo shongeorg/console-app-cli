@@ -1,4 +1,10 @@
-import { AccountCommand, CreateAccountCommand, WalletCommand } from "./accounts";
+import {
+  CreateOrganizationCommand,
+  LoginCommand,
+  OrganizationsCommand,
+  RegisterCommand,
+  UserCommand,
+} from "./accounts";
 import type { CommandClass, CommandInfo } from "./BaseCommand";
 import {
   ExitCommand,
@@ -7,37 +13,47 @@ import {
   HistoryCommand,
   MetricsCommand,
   ReadyCommand,
+  ServicesCommand,
 } from "./core";
 import {
   AnalyticsCommand,
+  CreateLedgerAccountCommand,
   EntriesCommand,
-  PostingCommand,
-  SetupCommand,
-  TransferByIdCommand,
-  TransferCommand,
-  TransfersCommand,
+  LedgerAccountsCommand,
+  PaymentByIdCommand,
+  PaymentCommand,
+  PaymentsCommand,
+  TransactionCommand,
+  TransactionsCommand,
 } from "./transfers";
 
-const registry = new Map<string, CommandClass>();
-
-for (const Command of [
+const commands = [
   HelpCommand,
   HistoryCommand,
   ExitCommand,
   HealthCommand,
   ReadyCommand,
+  ServicesCommand,
   MetricsCommand,
-  CreateAccountCommand,
-  AccountCommand,
-  WalletCommand,
-  TransferCommand,
-  TransferByIdCommand,
-  TransfersCommand,
-  PostingCommand,
+  RegisterCommand,
+  LoginCommand,
+  UserCommand,
+  CreateOrganizationCommand,
+  OrganizationsCommand,
+  PaymentCommand,
+  PaymentByIdCommand,
+  PaymentsCommand,
+  TransactionCommand,
+  TransactionsCommand,
+  CreateLedgerAccountCommand,
+  LedgerAccountsCommand,
   EntriesCommand,
   AnalyticsCommand,
-  SetupCommand,
-] as const) {
+] as const;
+
+const registry = new Map<string, CommandClass>();
+
+for (const Command of commands) {
   if (registry.has(Command.name)) {
     throw new Error(`Duplicate command name: ${Command.name}`);
   }

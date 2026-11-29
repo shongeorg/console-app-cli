@@ -1,6 +1,17 @@
 {
-  "name": "@lab/observability",
+  "name": "@finflow/observability",
   "version": "0.1.0",
   "type": "module",
-  "exports": "./src/index.ts"
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "dependencies": {
+    "@finflow/config": "workspace:*",
+    "prom-client": "15.1.3"
+  },
+  "devDependencies": {
+    "@opentelemetry/api": "1.10.0",
+    "@opentelemetry/auto-instrumentations-node": "0.83.1",
+    "@opentelemetry/exporter-trace-otlp-http": "0.301.2",
+    "@opentelemetry/sdk-node": "0.301.2"
+  }
 }

@@ -68,7 +68,7 @@ export class ExitCommand extends BaseCommand {
 
 export class HealthCommand extends BaseCommand {
   static readonly name = "health";
-  static readonly description = "Check API liveness";
+  static readonly description = "Check API gateway liveness";
   static readonly usage = "health";
   static readonly aliases = [] as const;
 
@@ -77,9 +77,9 @@ export class HealthCommand extends BaseCommand {
     _raw: string,
     ctx: CommandContext,
   ): Promise<number | undefined> {
-    const { body } = await ctx.client.get<Record<string, unknown>>("/health");
+    const { data } = await ctx.client.get<Record<string, unknown>>("/health", undefined, true);
     this.printTable(
-      Object.entries(body).map(([key, value]) => ({ Field: key, Value: String(value) })),
+      Object.entries(data).map(([key, value]) => ({ Field: key, Value: String(value) })),
     );
     return 0;
   }
@@ -87,7 +87,7 @@ export class HealthCommand extends BaseCommand {
 
 export class ReadyCommand extends BaseCommand {
   static readonly name = "ready";
-  static readonly description = "Check API database readiness";
+  static readonly description = "Check API gateway readiness";
   static readonly usage = "ready";
   static readonly aliases = [] as const;
 
@@ -96,17 +96,39 @@ export class ReadyCommand extends BaseCommand {
     _raw: string,
     ctx: CommandContext,
   ): Promise<number | undefined> {
-    const { body } = await ctx.client.get<Record<string, unknown>>("/ready");
+    const { data } = await ctx.client.get<Record<string, unknown>>("/ready", undefined, true);
     this.printTable(
-      Object.entries(body).map(([key, value]) => ({ Field: key, Value: String(value) })),
+      Object.entries(data).map(([key, value]) => ({ Field: key, Value: String(value) })),
     );
+    return 0;
+  }
+}
+
+export class ServicesCommand extends BaseCommand {
+  static readonly name = "services";
+  static readonly description = "List registered Moleculer services";
+  static readonly usage = "services";
+  static readonly aliases = ["svc"] as const;
+
+  async execute(
+    _args: readonly string[],
+    _raw: string,
+    ctx: CommandContext,
+  ): Promise<number | undefined> {
+    const { data } = await ctx.client.get<{ services: Record<string, unknown>[]; nodeID: string }>(
+      "/services",
+      undefined,
+      true,
+    );
+    this.info(`Gateway node: ${data.nodeID}`);
+    this.printTable(data.services);
     return 0;
   }
 }
 
 export class MetricsCommand extends BaseCommand {
   static readonly name = "metrics";
-  static readonly description = "Print API Prometheus metrics";
+  static readonly description = "Print Prometheus metrics";
   static readonly usage = "metrics [line-count]";
   static readonly aliases = ["prom"] as const;
 
@@ -120,9 +142,10 @@ export class MetricsCommand extends BaseCommand {
       this.error("line-count must be a positive integer");
       return 1;
     }
-    const { body } = await ctx.client.get<string>("/metrics");
-    const lines = String(body).split("\n").slice(0, limit);
-    dd.heading(`API metrics (${lines.length} lines)`);
+    const { data } = await ctx.client.get<string>("/metrics", undefined, true);
+    const lines = String(data).split("\n").slice(0, limit);
+    dd.heading(`Prometheus metrics (${lines.length} lines)`);
     console.log(lines.join("\n"));
+    return 0;
   }
 }

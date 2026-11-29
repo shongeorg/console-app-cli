@@ -1,92 +1,51 @@
+import "dotenv/config";
 import { z } from "zod";
 
-const csv = z
-  .string()
-  .min(1)
-  .default("127.0.0.1:9094")
-  .transform((value) =>
-    value
-      .split(",")
-      .map((item) => item.trim())
-      .filter(Boolean),
-  );
-
-const positiveInt = z.coerce.number().int().positive();
+const port = z.coerce.number().int().min(1).max(65535);
 
 const envSchema = z.object({
-  LAB_POSTGRES_USER: z.string().min(1).default("lab"),
-  LAB_POSTGRES_PASSWORD: z.string().min(1).default("lab"),
-  LAB_POSTGRES_DB: z.string().min(1).default("lab_dev"),
-  LAB_POSTGRES_PORT: positiveInt.default(5432),
-  LAB_DATABASE_URL: z.string().min(1).default("postgres://lab:lab@127.0.0.1:5432/lab_dev"),
-  LAB_DB_POOL_MAX: positiveInt.default(80),
-
-  LAB_REDIS_URL: z.string().min(1).default("redis://127.0.0.1:6379"),
-
-  LAB_KAFKA_BROKERS: csv,
-  LAB_KAFKA_TOPIC_TRANSFERS: z.string().min(1).default("lab.transfers.v1"),
-  LAB_KAFKA_TOPIC_ACCOUNTS: z.string().min(1).default("lab.accounts.v1"),
-  LAB_KAFKA_TOPIC_RETRY: z.string().min(1).default("lab.retry.v1"),
-  LAB_KAFKA_TOPIC_DLQ: z.string().min(1).default("lab.dlq.v1"),
-  LAB_KAFKA_CONSUMER_GROUP: z.string().min(1).default("lab-analytics-v1"),
-  LAB_KAFKA_STREAM_CONSUMER_GROUP: z.string().min(1).default("lab-stream-v1"),
-
-  LAB_DYNAMODB_ENDPOINT: z.string().min(1).default("http://127.0.0.1:8000"),
-  LAB_DYNAMODB_REGION: z.string().min(1).default("us-east-1"),
-  LAB_DYNAMODB_ACCESS_KEY_ID: z.string().min(1).default("local"),
-  LAB_DYNAMODB_SECRET_ACCESS_KEY: z.string().min(1).default("local"),
-  LAB_DYNAMODB_PROJECTIONS_TABLE: z.string().min(1).default("lab_analytics_projections"),
-  LAB_DYNAMODB_PROCESSED_TABLE: z.string().min(1).default("lab_processed_events"),
-
-  LAB_API_PORT: positiveInt.default(3000),
-  LAB_STREAM_PORT: positiveInt.default(3004),
-  LAB_METRICS_RELAY_PORT: positiveInt.default(9465),
-  LAB_METRICS_ANALYTICS_PORT: positiveInt.default(9466),
-  LAB_API_URL: z.string().min(1).default("http://127.0.0.1:3000"),
-  LAB_STREAM_URL: z.string().min(1).default("http://127.0.0.1:3004"),
-
-  LAB_RATE_LIMIT_PER_MINUTE: positiveInt.default(300000),
-  LAB_RELAY_BATCH_SIZE: positiveInt.default(500),
-  LAB_RELAY_CONCURRENCY: positiveInt.default(64),
-  LAB_RELAY_INTERVAL_MS: positiveInt.default(100),
-  LAB_ANALYTICS_CONCURRENCY: positiveInt.default(64),
-  LAB_MAX_ATTEMPTS: positiveInt.default(5),
-  LAB_STREAM_BUFFER_SIZE: positiveInt.default(500),
-  LAB_STREAM_CLIENT_QUEUE_SIZE: positiveInt.default(100),
-
-  LAB_LOG_LEVEL: z.enum(["trace", "debug", "info", "warn", "error", "fatal"]).default("info"),
-  LAB_LOAD_SEED: z.coerce.number().int().default(20261129),
+  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  LOG_LEVEL: z.string().min(1).default("info"),
+  SERVICE_NAME: z.string().min(1).default("finflow"),
+  PORT: port.default(3000),
+  FINFLOW_API_URL: z.string().url().default("http://127.0.0.1:8080/api/v1"),
+  FINFLOW_CLI_API_URL: z.string().url().default("http://127.0.0.1:8080/api/v1"),
+  MOLECULER_TRANSPORTER: z.string().min(1).default("redis://127.0.0.1:6379"),
+  MOLECULER_NAMESPACE: z.string().min(1).default("finflow"),
+  DATABASE_URL: z.string().min(1).default("postgres://finflow:finflow@127.0.0.1:5432/finflow"),
+  DATABASE_MAX_CONNECTIONS: port.optional().default(10),
+  REDIS_URL: z.string().min(1).default("redis://127.0.0.1:6379"),
+  KAFKA_BOOTSTRAP_SERVERS: z.string().min(1).default("127.0.0.1:9092"),
+  OTEL_ENABLED: z.enum(["true", "false"]).default("false"),
+  OTEL_EXPORTER_OTLP_ENDPOINT: z.string().url().default("http://127.0.0.1:4318"),
+  OTEL_SERVICE_NAME: z.string().min(1).default("finflow"),
+  JWT_SECRET: z.string().min(16).default("local-only-secret-change-me"),
+  JWT_EXPIRES_IN: z.string().min(1).default("15m"),
+  REFRESH_TOKEN_EXPIRES_IN: z.string().min(1).default("7d"),
+  FINFLOW_CLI_HISTORY_FILE: z.string().min(1).default(".finflow-cli-history"),
+  FINFLOW_CLI_DEBUG: z.enum(["0", "1"]).default("0"),
 });
 
-export const env = envSchema.parse(process.env);
+const rawEnv = {
+  ...process.env,
+  PORT: process.env.PORT ?? process.env.FINFLOW_API_PORT ?? "3000",
+};
+
+export const env = envSchema.parse(rawEnv);
 
 export type Env = typeof env;
 
-const localHosts = new Set(["127.0.0.1", "localhost", "::1", "[::1]", "host.docker.internal"]);
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "host.docker.internal"]);
 
-export function isLocalUrl(value: string): boolean {
+export function assertLocalUrl(value: string, variableName: string): URL {
+  let url: URL;
   try {
-    const url = new URL(value);
-    if (url.protocol !== "http:" && url.protocol !== "https:") return false;
-    return localHosts.has(url.hostname.toLowerCase());
+    url = new URL(value);
   } catch {
-    return false;
+    throw new Error(`${variableName} must be a valid URL`);
   }
-}
-
-export function assertLocalUrl(value: string, label = "target"): URL {
-  if (!isLocalUrl(value)) {
-    throw new Error(
-      `${label} must be a local development URL (localhost, 127.0.0.1 or host.docker.internal)`,
-    );
+  if (!LOCAL_HOSTS.has(url.hostname)) {
+    throw new Error(`${variableName} must point to a local host`);
   }
-  return new URL(value);
-}
-
-export function dockerTarget(value: string): string {
-  const url = assertLocalUrl(value, "API_URL");
-  if (url.hostname === "127.0.0.1" || url.hostname.toLowerCase() === "localhost") {
-    url.hostname = "host.docker.internal";
-  }
-  return url.toString().replace(/\/$/, "");
+  return url;
 }
