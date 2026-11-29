@@ -300,18 +300,26 @@ export const outbox = pgTable(
     topic: text("topic").notNull(),
     partitionKey: text("partition_key").notNull(),
     publishedAt: timestamp("published_at", { withTimezone: true }),
+    status: text("status").notNull().default("pending"),
+    lockedAt: timestamp("locked_at", { withTimezone: true }),
+    lockedBy: text("locked_by"),
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }),
+    deadLetteredAt: timestamp("dead_lettered_at", { withTimezone: true }),
     attempts: integer("attempts").notNull().default(0),
     lastError: text("last_error"),
     createdAt,
   },
   (table) => [
     index("outbox_unpublished_idx").on(table.publishedAt, table.createdAt),
+    index("outbox_claim_idx").on(table.status, table.nextAttemptAt, table.createdAt, table.id),
+    index("outbox_lease_idx").on(table.lockedAt),
     uniqueIndex("outbox_event_unique").on(
       table.aggregateType,
       table.aggregateId,
       table.eventType,
       table.eventVersion,
     ),
+    check("outbox_status_valid", sql`${table.status} in ('pending', 'claimed', 'sent', 'dead')`),
   ],
 );
 

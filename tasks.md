@@ -1458,3 +1458,521 @@ GET    /api/v1/analytics/overview
 Якщо архітектурне рішення суперечить фінансовій цілісності, безпеці або принципам Moleculer, пріоритет мають цілісність даних, безпека та коректна мікросервісна архітектура.
 
 **Кінцева мета:** повноцінна Moleculer-first SaaS-платформа, в якій кожен компонент має чітку відповідальність, кожна фінансова операція відтворювана та перевіряється, а система здатна масштабуватися горизонтально.
+---
+
+# 20. FinFlow Platform — Local-First Backend as a Service
+
+## 20.1. Стратегічне розширення продукту
+
+FinFlow розвивається не лише як фінансова SaaS-платформа, а як **Local-First Backend as a Service (BaaS)** для розробників.
+
+Цільова концепція поєднує:
+- Stripe-подібну платіжну інфраструктуру.
+- Firebase-подібні Auth, Realtime та SDK.
+- Supabase-подібний developer experience.
+- Local-First зберігання та синхронізацію даних.
+- Self-hosted deployment для команд, яким потрібен контроль над інфраструктурою.
+
+Платежі залишаються окремим доменним модулем платформи. Не перетворювати всю систему на фінансовий моноліт і не змішувати фінансові гарантії з правилами синхронізації звичайних документів.
+
+Це цільова архітектура та roadmap. Не вважати функціональність реалізованою лише тому, що вона описана в цьому документі.
+
+## 20.2. Продуктові модулі платформи
+
+| Модуль | Призначення |
+|---|---|
+| Projects | Проєкти, середовища, налаштування |
+| Identity | Auth, sessions, MFA, OAuth |
+| Database | Collections, documents, queries |
+| Local-First Sync | Локальні зміни, черга мутацій, реплікація |
+| Realtime | WebSocket, subscriptions, presence |
+| Storage | Файли та об'єктне сховище |
+| Functions | Server-side functions, triggers, jobs |
+| Events | Domain events, routing, delivery |
+| Payments | Payment intents, transactions, refunds |
+| Billing | Плани, підписки, usage metering |
+| API Keys | Public та secret keys, scopes, rotation |
+| Dashboard | Developer console, logs, metrics, usage |
+
+Кожен модуль повинен мати чіткі контракти, межі відповідальності та окремі тести. Не створювати окремий мікросервіс для кожної дрібної функції без потреби.
+
+## 20.3. Developer Experience та SDK
+
+Платформа повинна надавати офіційний TypeScript SDK для браузера та Node.js.
+
+Цільовий API SDK:
+
+    const client = new FinFlow({
+      projectId: "project_123",
+      apiKey: "public_key"
+    })
+
+    await client.auth.signIn({
+      email: "user@example.com",
+      password: "password"
+    })
+
+    const tasks = client.database.collection("tasks")
+
+    await tasks.add({
+      title: "Build SaaS",
+      completed: false
+    })
+
+    const unsubscribe = tasks.subscribe((documents) => {
+      console.log(documents)
+    })
+
+    await tasks.update("task_123", {
+      completed: true
+    })
+
+Це цільовий API-контракт, а не вимога копіювати приклад буквально. Остаточний контракт повинен бути типобезпечним, документованим та стабільним між версіями SDK.
+
+SDK повинен підтримувати:
+- Ініціалізацію проєкту та середовища.
+- Authentication та session management.
+- Database collections/documents.
+- Realtime subscriptions.
+- Local persistence.
+- Offline mutation queue.
+- Sync status та помилки синхронізації.
+- Storage upload/download.
+- Виклики server-side functions.
+- Платіжні API з серверним контролем доступу.
+- Автоматичне перепідключення.
+- Скасування subscriptions та очищення ресурсів.
+- Типізовані помилки та retry policy.
+
+Secret API keys ніколи не повинні використовуватися у браузері. Client SDK працює лише з public/anonymous credentials та користувацькою сесією. Привілейовані операції виконуються на сервері.
+
+## 20.4. Local-First Data Architecture
+
+Local-First є основним принципом клієнтської роботи з документними даними.
+
+Основний сценарій:
+1. Клієнт завантажує потрібні дані та зберігає їх у локальному сховищі.
+2. Читання даних виконується локально, коли вони доступні.
+3. Локальна мутація одразу відображається в інтерфейсі через optimistic update.
+4. Мутація записується в durable local mutation queue.
+5. Sync Engine відправляє зміни серверу.
+6. Сервер перевіряє автентифікацію, tenant scope, permissions, schema та version.
+7. Сервер застосовує прийняту мутацію і фіксує результат.
+8. Realtime розсилає підтверджені зміни підписаним клієнтам.
+9. Клієнт отримує acknowledgement або canonical server state та оновлює локальну базу.
+10. Після втрати мережі клієнт продовжує локальну роботу та синхронізується після reconnect.
+
+Локальний стан не є доказом того, що сервер прийняв зміну. SDK повинен явно розрізняти стани:
+- local — зміна збережена локально;
+- pending — очікує синхронізації;
+- syncing — передається серверу;
+- synced — сервер підтвердив застосування;
+- conflict — потрібне вирішення конфлікту;
+- rejected — сервер відхилив зміну;
+- failed — тимчасова або постійна помилка синхронізації.
+
+## 20.5. Client Storage
+
+Передбачити абстракцію локального сховища, щоб SDK не залежав від одного storage engine.
+
+Початковий browser adapter:
+- IndexedDB.
+- Версіонування локальної схеми.
+- Міграції.
+- Durable mutation queue.
+- Локальні індекси.
+- Обмеження обсягу та eviction policy.
+- Захист від пошкоджених або застарілих локальних даних.
+
+Додаткові adapters:
+- SQLite для Node.js та desktop/mobile середовищ.
+- SQLite WASM там, де це виправдано браузерною сумісністю.
+
+Не впроваджувати два storage engines одночасно без чіткого use case. Спочатку реалізувати один надійний browser adapter на IndexedDB.
+
+## 20.6. Sync Protocol
+
+Sync Engine повинен мати формалізований протокол обміну змінами.
+
+Кожна мутація повинна містити:
+- mutationId — глобально унікальний ідентифікатор;
+- projectId;
+- collection;
+- documentId;
+- operation;
+- payload або patch;
+- baseVersion;
+- clientId;
+- actor/session context;
+- client timestamp як інформаційне поле, а не джерело істини.
+
+Сервер повинен:
+- Ідемпотентно обробляти повторні mutationId.
+- Перевіряти актуальну версію документа.
+- Перевіряти permissions та tenant isolation.
+- Валідувати payload за серверною схемою.
+- Застосовувати зміни транзакційно.
+- Призначати серверну версію та canonical timestamp.
+- Повертати acknowledgement із новою версією або описом конфлікту.
+- Підтримувати cursor-based incremental sync.
+- Дозволяти повну resync після втрати або застарівання cursor.
+
+Не покладатися на порядок повідомлень WebSocket як на єдину гарантію порядку запису. Порядок та стан повинні визначатися серверними версіями й durable журналом змін.
+
+## 20.7. Conflict Resolution
+
+Для різних типів даних використовувати різні стратегії.
+
+| Тип даних | Стратегія |
+|---|---|
+| Простий документ без спільного редагування | Optimistic Concurrency Control |
+| Налаштування користувача | Last Write Wins з серверним timestamp та чітким scope |
+| Лічильники та множини | Атомарні серверні операції або відповідний CRDT |
+| Спільне редагування структурованого документа | CRDT після окремого обґрунтування |
+| Критичні бізнес-стани | Server-authoritative state machine |
+| Платежі та Ledger | Тільки серверні транзакції, без offline commit |
+
+Вимоги:
+- Не використовувати Last Write Wins як універсальне вирішення конфліктів.
+- Не дозволяти клієнту самостійно затверджувати фінансовий стан.
+- Показувати конфлікти та відхилення через SDK.
+- Підтримувати повторну синхронізацію після ручного вирішення конфлікту.
+- Тестувати конкурентні зміни з кількох клієнтів.
+
+## 20.8. Realtime Engine
+
+Realtime Service забезпечує двосторонню комунікацію клієнта із платформою.
+
+Транспорт:
+- WebSocket як основний двосторонній канал.
+- HTTP API для початкового завантаження, fallback та resync.
+- Moleculer для внутрішньої взаємодії сервісів.
+- Kafka для durable business events, а не як заміна WebSocket transport.
+
+Функціональність:
+- Authenticated connections.
+- Project та tenant scoped channels.
+- Document subscriptions.
+- Collection/query subscriptions.
+- Presence.
+- Broadcast messages.
+- Connection heartbeat.
+- Automatic reconnect з exponential backoff та jitter.
+- Subscription recovery.
+- Cursor-based resume.
+- Backpressure та обмеження outbound queue.
+- Connection quotas та rate limiting.
+- Graceful shutdown.
+- Horizontal scaling через узгоджений pub/sub або event distribution layer.
+
+WebSocket connection не гарантує durable delivery. Після reconnect клієнт повинен відновити стан через cursor/resync механізм.
+
+Presence є ephemeral state. Не використовувати його як джерело істини для бізнесових рішень.
+
+## 20.9. Security Model для BaaS
+
+Кожен запит і subscription повинні проходити перевірку:
+- project;
+- environment;
+- authenticated identity;
+- organization/tenant;
+- membership;
+- role та permissions;
+- resource ownership;
+- collection/document policy.
+
+Передбачити:
+- Public project keys з обмеженими правами.
+- Secret server keys.
+- JWT sessions.
+- Row/document-level access policies.
+- Server-side validation.
+- Rate limits.
+- Audit events.
+- Revocation та key rotation.
+
+Клієнт не може самостійно визначати свій tenant або підвищувати власні permissions. WebSocket subscriptions повинні перевіряти доступ при підписці та повторно враховувати revocation/зміну прав.
+
+Не відправляти клієнту документи, які він не має права читати, навіть якщо підписка була створена раніше.
+
+## 20.10. Payments та Local-First Boundary
+
+Payments — окремий server-authoritative домен.
+
+Дозволено:
+- Локально відображати optimistic UI state платежу.
+- Кешувати історію платежів для читання.
+- Показувати pending operation.
+- Отримувати підтверджені зміни через Realtime.
+
+Заборонено:
+- Вважати локальне створення платежу фактом його проведення.
+- Офлайн проводити Ledger entries.
+- Дозволяти клієнту змінювати баланс.
+- Приймати client timestamp як доказ порядку фінансових операцій.
+- Використовувати CRDT для узгодження фінансового Ledger.
+
+Фінансові операції проходять серверну авторизацію, idempotency, PostgreSQL transaction, Ledger invariants та Transactional Outbox. Realtime лише повідомляє клієнтів про підтверджений сервером стан.
+
+## 20.11. Serverless Functions та Triggers
+
+Functions module повинен дозволяти запускати server-side логіку за подіями або розкладом.
+
+Цільові можливості:
+- Database triggers.
+- Event triggers.
+- Scheduled jobs.
+- HTTP functions.
+- Retry та DLQ.
+- Execution logs.
+- Timeouts.
+- Resource limits.
+- Versioning.
+- Environment-scoped configuration.
+- Secrets management.
+
+Functions не повинні виконуватися всередині API Gateway або Realtime process. Потрібен ізольований execution runtime з обмеженнями ресурсів та безпечним доступом до платформних API.
+
+На першій ітерації дозволити лише контрольовані TypeScript functions. Повноцінний довільний multi-tenant code execution відкласти до появи sandbox isolation та security review.
+
+## 20.12. Storage Service
+
+Передбачити object storage API:
+- Upload/download.
+- Resumable uploads.
+- File metadata.
+- Bucket-level access policies.
+- Signed URLs.
+- Content type validation.
+- File size limits.
+- Checksums.
+- Lifecycle policies.
+- Tenant/project quotas.
+
+Бінарні файли не зберігати у PostgreSQL як основний storage. Метадані та права доступу зберігати у PostgreSQL, самі об'єкти — у сумісному object storage.
+
+## 20.13. SaaS Control Plane та Usage Metering
+
+Платформа повинна мати Control Plane для керування проєктами та тарифами.
+
+Вимірювати:
+- Database storage.
+- Document operations.
+- Sync mutations.
+- Realtime messages.
+- Concurrent WebSocket connections.
+- Function invocations та execution time.
+- Storage bandwidth.
+- File storage.
+- API requests.
+- Payment processing usage окремо від BaaS usage.
+
+Вимоги:
+- Usage events повинні бути ідемпотентними.
+- Aggregation повинна бути відтворюваною.
+- Ліміти повинні перевірятися сервером.
+- Відхилені через quota операції повинні мати зрозумілий error code.
+- Billing не повинен залежати від приблизних client-side counters.
+- Передбачити Free, Starter, Pro, Business та Enterprise plans.
+
+## 20.14. Цільова архітектура
+
+    DEVELOPER DASHBOARD
+             |
+         PUBLIC SDK
+             |
+    HTTP API + WEBSOCKET
+             |
+        API GATEWAY
+             |
+    +--------+---------+----------+
+    |                  |          |
+    v                  v          v
+ IDENTITY           DATABASE   REALTIME
+                       |          |
+                 +-----+-----+    |
+                 |           |    |
+                 v           v    |
+             PostgreSQL  Sync Engine
+                              |
+                              v
+                         Change Log
+                              |
+                       EVENT INFRASTRUCTURE
+                              |
+                 +------------+-----------+
+                 |            |           |
+                 v            v           v
+              FUNCTIONS   ANALYTICS    BILLING
+
+       PAYMENTS / TRANSACTIONS / LEDGER
+                SERVER AUTHORITATIVE
+
+Це логічна схема відповідальності, а не вимога запускати кожен блок окремим контейнером з першого дня. Фізичний deployment визначається навантаженням, fault boundaries та операційною складністю.
+
+## 20.15. Додаткові етапи реалізації
+
+Ці етапи розширюють попередній roadmap. Не вважати їх виконаними до проходження acceptance criteria.
+
+### Phase 10 — Platform Control Plane
+- [ ] Projects та environments.
+- [ ] Project configuration.
+- [ ] Public/secret API keys.
+- [ ] Developer dashboard.
+- [ ] SDK initialization contract.
+- [ ] API/SDK versioning.
+- [ ] Project-level quotas.
+
+Результат: розробник може створити проєкт та підключити його через SDK.
+
+### Phase 11 — Realtime Platform
+- [ ] Authenticated WebSocket connections.
+- [ ] Project/tenant scoped channels.
+- [ ] Document subscriptions.
+- [ ] Collection subscriptions.
+- [ ] Broadcast.
+- [ ] Presence.
+- [ ] Heartbeat та reconnect.
+- [ ] Backpressure та connection limits.
+- [ ] Subscription authorization tests.
+
+Результат: декілька клієнтів отримують авторизовані realtime updates.
+
+### Phase 12 — Local-First SDK
+- [ ] TypeScript client SDK.
+- [ ] IndexedDB adapter.
+- [ ] Local schema migrations.
+- [ ] Local mutation queue.
+- [ ] Optimistic updates.
+- [ ] Mutation acknowledgements.
+- [ ] Cursor-based sync.
+- [ ] Reconnect та resync.
+- [ ] Conflict detection.
+- [ ] Sync status API.
+- [ ] Multi-client concurrency tests.
+
+Результат: клієнт може працювати з кешованими даними без мережі та синхронізувати зміни після reconnect.
+
+### Phase 13 — Database BaaS
+- [ ] Collections/documents API.
+- [ ] Schema validation.
+- [ ] Query/filter/index model.
+- [ ] Pagination.
+- [ ] Document versioning.
+- [ ] Change log.
+- [ ] Access policies.
+- [ ] Realtime integration.
+- [ ] Tenant isolation tests.
+
+Результат: розробник може використовувати FinFlow як керований backend для документних даних.
+
+### Phase 14 — Storage та Functions
+- [ ] Object storage adapter.
+- [ ] Buckets та policies.
+- [ ] Signed URLs.
+- [ ] Resumable upload.
+- [ ] Function registry.
+- [ ] Event/database triggers.
+- [ ] Scheduled jobs.
+- [ ] Execution limits.
+- [ ] Retry та DLQ.
+
+Результат: платформа надає контрольовані Storage та Functions API.
+
+### Phase 15 — Platform Billing та Production Hardening
+- [ ] Usage metering.
+- [ ] Quotas та enforcement.
+- [ ] Plans та subscriptions.
+- [ ] Usage dashboard.
+- [ ] Realtime scaling tests.
+- [ ] Sync recovery tests.
+- [ ] Multi-node failover tests.
+- [ ] Security review.
+- [ ] SDK documentation.
+- [ ] Self-hosted deployment guide.
+
+Результат: перевірена BaaS-платформа з вимірюваним використанням та операційною моделлю SaaS.
+
+## 20.16. Acceptance Criteria для Local-First
+
+Функціональність не вважається готовою, поки автоматизовані тести не підтвердять:
+
+1. Клієнт читає вже синхронізовані дані без мережі.
+2. Локальна мутація одразу відображається у UI.
+3. Мутація переживає перезавантаження сторінки до синхронізації.
+4. Після reconnect мутація доставляється серверу.
+5. Повторна доставка тієї самої мутації не створює дубль.
+6. Сервер відхиляє мутацію без permissions.
+7. Застарілий baseVersion породжує контрольований conflict.
+8. Два клієнти можуть паралельно змінювати дані без тихої втрати змін.
+9. Cursor дозволяє продовжити синхронізацію без повного завантаження всіх даних.
+10. Застарілий або недійсний cursor запускає повну resync.
+11. Втрата WebSocket не призводить до втрати durable local mutations.
+12. Realtime reconnect відновлює subscriptions та актуальний стан.
+13. Відкликаний доступ припиняє подальше отримання захищених даних.
+14. Фінансові операції неможливо підтвердити лише локальною мутацією.
+15. Тести покривають duplicate delivery, out-of-order messages, reconnect, process restart та concurrent writes.
+
+## 20.17. Архітектурні обмеження
+
+- Зберігати Moleculer як основу backend відповідно до попередніх розділів.
+- Не замінювати Moleculer іншим microservice framework.
+- Не змішувати внутрішній Moleculer transporter, Kafka business events та клієнтський WebSocket protocol.
+- Не використовувати WebSocket як durable message broker.
+- Не використовувати Redis як єдине durable сховище мутацій.
+- Не робити клієнтську базу джерелом істини для серверних бізнес-даних.
+- Не застосовувати Local-First правила до Ledger та підтвердження платежів.
+- Не впроваджувати CRDT без конкретної моделі даних та тестів коректності.
+- Не створювати власний distributed database engine на першому етапі.
+- Не запускати довільний користувацький код без sandbox isolation.
+- Не розбивати логічні модулі на окремі сервіси лише заради кількості мікросервісів.
+- Усі нові протоколи повинні мати версіоновані контракти.
+- Усі sync та realtime операції повинні мати authorization, quotas та observability.
+
+## 20.18. Інструкція AI-агенту щодо стратегічного розширення
+
+Поточний FinFlow є фінансовою SaaS-платформою. Розширення до Local-First BaaS є наступною стратегічною ціллю, а не дозволом переписувати існуюче фінансове ядро.
+
+Перед реалізацією:
+1. Проаналізуй поточну структуру репозиторію та існуючі сервіси.
+2. Визнач, які можливості вже реалізовані, частково реалізовані або відсутні.
+3. Не дублюй існуючі Identity, Realtime, Billing, Events та API Gateway модулі.
+4. Склади ADR для Sync Protocol, Local Storage та Conflict Resolution.
+5. Визнач межі між BaaS document data та фінансовими доменами.
+6. Реалізовуй roadmap послідовно, не позначай невиконані пункти завершеними.
+7. Для кожного етапу додавай unit, integration, contract та E2E тести.
+8. Оновлюй документацію відповідно до фактичної поведінки.
+9. Не ламай сумісність наявних API без версіонованої міграції.
+10. Після кожного етапу надавай звіт: зміни, тести, обмеження та відомі ризики.
+
+Головний пріоритет — коректний Sync Engine та безпечна межа між Local-First даними й server-authoritative фінансами. Саме це відрізнятиме платформу від набору CRUD endpoints із WebSocket.
+
+## 20.19. Phase 16 — Scalability & Operability
+
+ADR: **Sync logіка живе в PostgreSQL, realtime лише інвалідує, Kafka лише розподіляє, клієнт лише оптимістично відображає.**
+
+Масштабувати потрібно окремо gateway, realtime, outbox relay, functions та read-model — це різні профілі навантаження.
+
+### Реалізовані scale primitives
+- [x] Outbox claim через `FOR UPDATE SKIP LOCKED` у транзакції: декілька реплік не перетимають одну чергу.
+- [x] Lease (`locked_at`, `locked_by`, `locked_at` heartbeat) та відновлення завислих рядків після crash.
+- [x] Статуси `pending → claimed → sent/dead`, backoff з `next_attempt_at`, DLQ після ліміту спроб.
+- [x] Kafka topics створюються з `KAFKA_TOPIC_PARTITIONS` та `KAFKA_TOPIC_REPLICATION_FACTOR`; ключ партиціонування — `partitionKey` події (tenant/project scope).
+- [x] Consumer group для replay-safe event relay; бізнес-споживачі не покладаються на WebSocket як на broker.
+- [x] Realtime fanout через Redis pub/sub: кожен вузол віддає подію лише своїм локальним сокетам у цільові room, без sticky sessions.
+- [x] Dedupe подій у Redis з in-memory fallback; presence як TTL-ключі, не як джерело істини.
+- [x] Юніт-тести валідації та доставки fanout-повідомлень.
+
+### Наступні кроки
+- [ ] PgBouncer transaction pooling і жорсткі ліміти пулу на сервіс.
+- [ ] Read replica для Dashboard/Analytics/Usage (_не_ для Ledger).
+- [ ] Партиціонування `outbox`, `change_log`, `usage_events`, `audit_log` за tenant/project + month.
+- [ ] Індекси sync: `(project_id, revision, id)` та `(project_id, mutation_id) UNIQUE`.
+- [ ] TTL/архівація change log та outbox після доставки.
+- [ ] Usage events через outbox/Kafka + Redis enforcement + звірка з durable events; `QUOTA_EXCEEDED` як типова помилка SDK.
+- [ ] Serverless functions у ізольованому runtime з concurrency/CPU/memory/time limits, immutable versions і secrets per environment.
+- [ ] Load test N WebSocket connections per node; multi-node fanout test (A → B).
+- [ ] Outbox concurrency test: 3 репліки, 0 дублів, доставка після crash.
+- [ ] Postgres failover/replica lag test та quota burst test.
+
+Результат: platform primitives, що дозволяють масштабувати окремі компоненти без зміни фінансового ядра та клієнтського протоколу.

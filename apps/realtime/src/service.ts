@@ -44,8 +44,17 @@ type SocketIoLike = {
   of(name: string): {
     fetchSockets(): Promise<Array<{ id: string; rooms: Set<string> }>>;
     in(room: string): { allSockets(): Promise<Set<string>> };
+    to(room: string): { emit(event: string, ...args: unknown[]): void };
   };
   close(callback?: (error?: Error) => void): void;
+};
+
+export type FanoutMessage = {
+  sourceNodeId: string;
+  namespace: string;
+  event: RealtimeEventName;
+  args: unknown[];
+  rooms: string[];
 };
 
 type RealtimeService = Service & {
@@ -66,6 +75,7 @@ const secret = new TextEncoder().encode(env.JWT_SECRET);
 const allowedEvents: ReadonlySet<string> = new Set<string>(realtimeEvents);
 const dedupTtlMs = 5 * 60_000;
 const dedupKeyPrefix = "finflow:realtime:event:";
+const presencePrefix = "finflow:realtime:presence:";
 const maxStringLength = 512;
 
 /** Never forward whole Moleculer payloads; pick only explicitly safe, flat fields. */
@@ -351,6 +361,49 @@ function socketError(error: unknown): Record<string, unknown> {
   return { code: "INTERNAL", message: "Unable to complete subscription" };
 }
 
+/**
+ * Parse a cross-node fanout message. Every node receives every message from
+ * Redis pub/sub and emits it only to its own local sockets in the target rooms.
+ */
+export function parseFanoutMessage(raw: string): FanoutMessage | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  if (!isRecord(value)) return undefined;
+  if (
+    typeof value.sourceNodeId !== "string" ||
+    typeof value.namespace !== "string" ||
+    typeof value.event !== "string" ||
+    !allowedEvents.has(value.event) ||
+    !Array.isArray(value.args) ||
+    !Array.isArray(value.rooms) ||
+    value.rooms.some((room) => typeof room !== "string")
+  ) {
+    return undefined;
+  }
+  return {
+    sourceNodeId: value.sourceNodeId,
+    namespace: value.namespace,
+    event: value.event as RealtimeEventName,
+    args: value.args,
+    rooms: value.rooms as string[],
+  };
+}
+
+/** Emit to each room independently: rooms are alternatives, not an intersection. */
+export function deliverFanout(service: RealtimeService, message: FanoutMessage): void {
+  if (!service.io) return;
+  const target = service.io.of(message.namespace);
+  for (const room of new Set(message.rooms)) {
+    if (room.startsWith("user:") || room.startsWith("org:")) {
+      target.to(room).emit(message.event, ...message.args);
+    }
+  }
+}
+
 function bridgeEvent(eventName: RealtimeEventName) {
   return async function bridge(ctx: Context<Record<string, unknown>>): Promise<void> {
     const payload = isRecord(ctx.params) ? ctx.params : {};
@@ -404,6 +457,9 @@ export function createRealtimeService(): RealtimeBootstrap {
   let brokerRef: ServiceBroker | undefined;
   let serviceRef: RealtimeService | undefined;
   let redis: Redis | undefined;
+  let subscriber: Redis | undefined;
+  let presenceTimer: NodeJS.Timeout | undefined;
+  const presenceSockets = new Map<string, string>();
   const memoryDedupe = new Map<string, number>();
   const socketStates = new WeakMap<object, SocketState>();
 
@@ -436,6 +492,33 @@ export function createRealtimeService(): RealtimeBootstrap {
     return true;
   }
 
+  async function touchPresence(userId: string, socketId: string): Promise<void> {
+    presenceSockets.set(socketId, userId);
+    if (!redis) return;
+    const key = `${presencePrefix}${userId}:${socketId}`;
+    try {
+      await redis.set(
+        key,
+        JSON.stringify({ userId, socketId, seenAt: new Date().toISOString() }),
+        "EX",
+        env.REALTIME_PRESENCE_TTL_SECONDS,
+      );
+    } catch {
+      // Presence is ephemeral; losing it must not break the connection.
+    }
+  }
+
+  async function clearPresence(socketId: string): Promise<void> {
+    const userId = presenceSockets.get(socketId);
+    presenceSockets.delete(socketId);
+    if (!redis || !userId) return;
+    try {
+      await redis.del(`${presencePrefix}${userId}:${socketId}`);
+    } catch {
+      // Best-effort cleanup; the TTL will expire the key anyway.
+    }
+  }
+
   async function emitEvent(
     service: RealtimeService,
     eventName: RealtimeEventName,
@@ -460,15 +543,26 @@ export function createRealtimeService(): RealtimeBootstrap {
       payload: safePayload,
       timestamp: new Date().toISOString(),
     };
-    await service.broker.call<
-      unknown,
-      { namespace: string; event: string; args: unknown[]; rooms: string[] }
-    >("realtime.broadcast", {
+    const message: FanoutMessage = {
+      sourceNodeId: service.broker.nodeID,
       namespace,
       event: eventName,
       args: [envelope],
       rooms,
-    });
+    };
+    if (redis) {
+      await redis.publish(env.REALTIME_FANOUT_CHANNEL, JSON.stringify(message));
+      // Pub/sub subscribers skip their own node, so deliver locally here.
+      deliverFanout(service, message);
+    } else {
+      // Single-node fallback. Multi-node deployments require the Redis channel.
+      await service.broker.call("realtime.broadcast", {
+        namespace,
+        event: eventName,
+        args: [envelope],
+        rooms,
+      });
+    }
     return { delivered: true, eventId: id, rooms };
   }
 
@@ -562,16 +656,38 @@ export function createRealtimeService(): RealtimeBootstrap {
       // the same PORT must also serve /health and /ready.
       serviceRef.initSocketIO(server);
 
-      const client = new Redis(env.REDIS_URL, {
+      const options = {
         lazyConnect: true,
         enableOfflineQueue: false,
         maxRetriesPerRequest: 1,
         retryStrategy: () => null,
-      });
+      };
+      const client = new Redis(env.REDIS_URL, options);
       client.on("error", () => {
         if (redis === client) redis = undefined;
       });
       redis = client;
+
+      // Pub/sub needs a dedicated connection: a subscribed client cannot publish.
+      const fanoutClient = new Redis(env.REDIS_URL, options);
+      fanoutClient.on("error", () => {
+        if (subscriber === fanoutClient) subscriber = undefined;
+      });
+      fanoutClient.on("message", (channel, raw) => {
+        if (channel !== env.REALTIME_FANOUT_CHANNEL) return;
+        const message = parseFanoutMessage(raw);
+        const service = serviceRef;
+        if (!message || !service || message.sourceNodeId === service.broker.nodeID) {
+          // Re-delivering on the source node would duplicate the local emit.
+          return;
+        }
+        try {
+          deliverFanout(service, message);
+        } catch (error) {
+          this.logger.warn("Realtime fanout delivery failed", error);
+        }
+      });
+      subscriber = fanoutClient;
     },
     async started() {
       const client = redis;
@@ -582,10 +698,43 @@ export function createRealtimeService(): RealtimeBootstrap {
       } catch {
         if (redis === client) redis = undefined;
         client.disconnect();
-        this.logger.warn("Redis dedupe unavailable; using in-memory dedupe");
+        this.logger.warn("Redis dedupe/fanout unavailable; using single-node fallback");
       }
+
+      const fanoutClient = subscriber;
+      if (fanoutClient) {
+        try {
+          await fanoutClient.connect();
+          await fanoutClient.subscribe(env.REALTIME_FANOUT_CHANNEL);
+        } catch {
+          if (subscriber === fanoutClient) subscriber = undefined;
+          fanoutClient.disconnect();
+          this.logger.warn("Redis fanout unavailable; using single-node fallback");
+        }
+      }
+
+      presenceTimer = setInterval(
+        () => {
+          for (const [socketId, userId] of presenceSockets) {
+            void touchPresence(userId, socketId);
+          }
+        },
+        Math.max(15_000, (env.REALTIME_PRESENCE_TTL_SECONDS * 1000) / 2),
+      );
+      presenceTimer.unref?.();
     },
     async stopped() {
+      if (presenceTimer) clearInterval(presenceTimer);
+      presenceTimer = undefined;
+      const fanoutClient = subscriber;
+      subscriber = undefined;
+      if (fanoutClient) {
+        try {
+          await fanoutClient.quit();
+        } catch {
+          fanoutClient.disconnect();
+        }
+      }
       const client = redis;
       redis = undefined;
       if (client) {
@@ -618,6 +767,8 @@ export function createRealtimeService(): RealtimeBootstrap {
           ready: result.ready === true && attached,
           websocket: attached,
           dedupe: redis ? "redis" : "memory",
+          fanout: subscriber ? "redis" : "single-node",
+          presence: presenceSockets.size,
         };
       },
       async publish(ctx: Context<{ eventName?: unknown; payload?: unknown; eventId?: unknown }>) {
@@ -691,8 +842,17 @@ export function createRealtimeService(): RealtimeBootstrap {
         };
         socketStates.set(socket, state);
 
+        const socketId =
+          typeof (socket as { id?: unknown }).id === "string"
+            ? (socket as { id: string }).id
+            : "unknown";
+        await touchPresence(user.id, socketId);
+
         service.socketJoinRooms(socket, [userRoom(user.id), ...organizationIds.map(orgRoom)]);
-        socket.once("disconnect", () => socketStates.delete(socket));
+        socket.once("disconnect", () => {
+          socketStates.delete(socket);
+          void clearPresence(socketId);
+        });
         return user;
       },
     },
