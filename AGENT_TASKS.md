@@ -993,3 +993,299 @@ If the current branch is not `dev-bun`, do not make changes to the legacy branch
 Do not build all services as empty scaffolds. Each service must have working behavior, tests, observability, and a documented reason to exist before the next milestone begins.
 
 Do not optimize for an impressive technology list. Optimize for demonstrable correctness under concurrency, retries, partial failures, load, and recovery.
+
+
+---
+
+## Priority 7 — Test Coverage, Integration Scenarios, and User Journeys
+
+### Objective
+
+Improve confidence in the existing Bun + Elysia distributed financial systems lab by testing complete business workflows, not only isolated functions or individual HTTP endpoints.
+
+This section applies exclusively to `console-app-cli` on the `dev-bun` track. Preserve the existing Bun, Elysia, TypeScript, PostgreSQL, Drizzle, Kafka, Redis, DynamoDB Local, outbox, analytics, and SSE architecture. Do not introduce Moleculer or replace the current architecture.
+
+The work must include:
+- focused unit tests for weakly covered packages;
+- integration tests for interactions between packages and infrastructure;
+- end-to-end user journeys built around realistic use cases;
+- failure and recovery scenarios that assert financial and messaging invariants.
+
+### 38. Audit and improve weak unit-test coverage
+
+Start by inspecting the current source and test coverage. Confirm the actual coverage gaps before adding tests. Pay particular attention to:
+
+#### `packages/shared`
+Cover:
+- shared validation and parsing utilities;
+- common error types and error mapping;
+- ID, timestamp, currency, amount, and pagination handling where implemented;
+- boundary values, empty values, malformed values, and unexpected input;
+- serialization/deserialization and shared contracts;
+- deterministic behavior and consistent error results.
+
+#### `packages/analytics` and `apps/analytics-worker`
+Cover:
+- event-to-projection mapping;
+- aggregation and counter calculations;
+- duplicate event handling;
+- out-of-order event handling where ordering is relevant;
+- conditional writes and idempotency;
+- malformed or unsupported event versions;
+- partial failures during projection updates;
+- projection rebuild and replay behavior;
+- eventual-consistency expectations.
+
+#### `packages/messaging`
+Cover:
+- producer and consumer behavior;
+- event serialization and schema validation;
+- retry policy and backoff boundaries;
+- transient versus permanent errors;
+- duplicate delivery and idempotent processing;
+- dead-letter routing;
+- consumer shutdown and restart behavior;
+- broker disconnect/reconnect behavior;
+- correlation IDs and message metadata propagation.
+
+Also inspect other packages for critical uncovered business logic. Do not restrict the audit to these three packages if additional high-risk gaps are found.
+
+### 39. Add integration tests across package and infrastructure boundaries
+
+Integration tests must verify actual interactions, not merely mock every dependency. Use the project's Docker Compose infrastructure for PostgreSQL, Kafka, Redis, and DynamoDB Local where the scenario requires them.
+
+Required coverage:
+- API gateway to transfer/account services and PostgreSQL;
+- transfer transaction to ledger entries and outbox records;
+- outbox relay to Kafka;
+- Kafka consumer to analytics projection;
+- Redis behavior on cache/idempotency/rate-limit paths that actually exist;
+- DynamoDB projection writes and reads;
+- SSE notification delivery and cursor replay;
+- graceful handling of unavailable dependencies.
+
+Use mocks only for isolated unit tests or when a dependency cannot reasonably be controlled in an integration test. Clearly label mocked tests versus tests using real local infrastructure.
+
+Every integration test must:
+- use deterministic fixtures and unique test identifiers;
+- run against a positively identified dedicated test database and local infrastructure;
+- avoid production or unknown endpoints;
+- clean up only data created by that test;
+- close database, Kafka, Redis, HTTP, and stream resources;
+- avoid relying on test execution order;
+- assert persisted state and emitted events, not only response status codes.
+
+### 40. Implement end-to-end User Journey tests
+
+Create a dedicated test area such as `tests/journeys/`. Organize tests by business use case rather than by source file or internal package.
+
+A User Journey is a sequence of user-visible actions and asynchronous system effects across the API, database, event pipeline, workers, projections, and streaming layer. Reuse the real application entry points and local infrastructure wherever practical.
+
+Implement at least the following journeys.
+
+#### Journey A — Account and wallet lifecycle
+1. Create a test user/account using the supported API.
+2. Create or obtain the user's wallet.
+3. Verify the account and wallet are persisted.
+4. Verify the initial balance and currency.
+5. Verify the expected account lifecycle event is produced and consumed, if implemented.
+6. Verify the resulting read model or analytics projection where applicable.
+
+Assertions:
+- ownership and account relationships are correct;
+- initial balances are exact;
+- no duplicate account or wallet is created by a repeated request;
+- invalid input does not create partial records.
+
+#### Journey B — Successful transfer between two users
+1. Create two independent test users/accounts and wallets.
+2. Ensure wallet A has 1,000 units and wallet B has 500 units using the supported funding/test-fixture mechanism.
+3. Submit a transfer of 300 units from A to B.
+4. Verify the API result and transfer status.
+5. Verify A has 700 units and B has 800 units.
+6. Verify the ledger contains the corresponding debit and credit entries.
+7. Verify the ledger transaction is balanced.
+8. Verify the outbox record is persisted.
+9. Wait for the relay and consumer pipeline using bounded polling, not arbitrary long sleeps.
+10. Verify the expected Kafka event was processed and analytics projections were updated.
+11. Verify the notification stream receives the relevant event if the transfer is meant to be streamed.
+
+Assertions:
+- the transfer is applied exactly once to authoritative balances;
+- debit and credit totals balance;
+- no partial ledger transaction is visible;
+- asynchronous projections converge to the expected state within a defined timeout;
+- correlation and causation identifiers remain traceable across the flow.
+
+#### Journey C — Insufficient funds
+1. Create a wallet with a known balance, for example 100 units.
+2. Attempt to transfer 150 units.
+3. Verify the request is rejected with the documented domain/API error.
+4. Verify source and destination balances remain unchanged.
+5. Verify no posted ledger entries or successful transfer event were created.
+6. Verify no analytics projection incorrectly reports a successful transfer.
+
+Assertions:
+- rejected transfers do not mutate authoritative financial state;
+- no unbalanced or orphan ledger entries are created;
+- failure state and error response are consistent.
+
+#### Journey D — Idempotent retry after duplicate client request
+1. Submit a valid transfer with an idempotency key.
+2. Save the first response and resulting persisted state.
+3. Submit the same request again with the same key and identical payload.
+4. Verify the response follows the documented idempotency contract.
+5. Verify balances, transfer records, ledger entries, outbox events, and projections were not duplicated.
+6. Reuse the same key with a different payload and verify the documented conflict behavior.
+
+Assertions:
+- the same logical request has one financial effect;
+- a conflicting reuse of an idempotency key cannot silently execute a different transfer;
+- retry behavior remains correct after the original response is lost or the client retries.
+
+#### Journey E — Transaction history and transaction details
+1. Create at least two users with separate wallets.
+2. Execute several successful and rejected transfer attempts with known timestamps and amounts.
+3. Request transaction history for each user through the supported API.
+4. Verify records, direction, amount, currency, status, and timestamps.
+5. Verify ordering and pagination across multiple pages.
+6. Verify supported filters, such as date range, status, or wallet, if implemented.
+7. Request transaction details by ID.
+8. Attempt to access another user's transaction using the second user's identity.
+
+Assertions:
+- history contains the correct transactions and no unrelated records;
+- pagination has no missing or duplicated records across pages;
+- ordering is deterministic when timestamps are equal;
+- debit/credit direction is correct for each owner;
+- one user cannot read another user's private transaction details or history;
+- rejected operations appear only according to the documented history contract.
+
+Do not invent authentication or authorization behavior that the current application does not implement. If user identity is currently represented by a local test identity, exercise that existing mechanism and document its limitations.
+
+#### Journey F — Concurrent transfers and financial invariants
+1. Prepare wallets with deterministic balances.
+2. Submit concurrent transfers that compete for the same source balance.
+3. Include duplicate requests and distinct idempotency keys.
+4. Verify final balances and all transfer outcomes.
+5. Verify the ledger remains balanced and no wallet is overdrawn unless overdrafts are explicitly supported.
+
+Assertions:
+- database transaction isolation and locking preserve financial invariants;
+- concurrent requests cannot spend the same funds twice;
+- each accepted transfer has exactly one corresponding balanced ledger effect;
+- rejected transfers do not leave partial state.
+
+#### Journey G — SSE connection, disconnect, and replay
+1. Connect a test client to the user's notification stream.
+2. Execute a transfer that should generate a notification.
+3. Verify the connected client receives the expected event and event ID.
+4. Disconnect the client.
+5. Execute additional events while disconnected.
+6. Reconnect using the last received cursor/event ID.
+7. Verify missed events are replayed in the documented order.
+8. Verify already acknowledged events are not incorrectly replayed as new events.
+9. Exercise an invalid, expired, or unknown cursor according to the documented contract.
+
+Assertions:
+- event ordering and cursor semantics are correct;
+- replay does not silently skip events;
+- duplicate delivery is handled according to the documented at-least-once semantics;
+- a slow or disconnected client does not cause unbounded memory growth or block financial operations.
+
+#### Journey H — Outbox, Kafka, and worker failure recovery
+1. Initiate a business operation that writes an outbox event.
+2. Simulate relay interruption or Kafka unavailability at a controlled point.
+3. Verify the committed business transaction and outbox record remain durable.
+4. Restore the dependency and restart the relay.
+5. Verify the pending event is eventually published.
+6. Deliver the same event more than once to the consumer.
+7. Verify the consumer remains idempotent.
+8. Verify the resulting projection is correct and no duplicate financial effect occurs.
+9. Exercise a poison/invalid event and verify retry exhaustion and dead-letter behavior where implemented.
+
+Assertions:
+- outbox records are not lost after process or broker failure;
+- retries are bounded and observable;
+- duplicate event delivery does not corrupt projections;
+- permanent failures are visible and recoverable through the documented DLQ procedure.
+
+#### Journey I — Analytics projection rebuild
+1. Create a deterministic sequence of accounts and transfers.
+2. Wait until the analytics projection reaches the expected state.
+3. Trigger the supported projection rebuild/replay procedure in an isolated test environment.
+4. Verify the rebuilt projection matches the expected totals and transaction counts.
+5. Repeat event delivery where relevant.
+6. Verify rebuilding does not modify authoritative PostgreSQL balances or ledger history.
+
+Assertions:
+- PostgreSQL ledger/account state remains the source of truth;
+- replay produces deterministic projection results;
+- duplicate events do not inflate aggregates;
+- projection rebuild is safe and repeatable.
+
+### 41. Test organization and execution commands
+
+Use the existing Bun test setup and naming conventions. Add a dedicated journey command, for example:
+
+```powershell
+bun run test:unit
+bun run test:integration
+bun run test:journeys
+bun run test
+```
+
+Only add scripts that are implemented and verified. If the current test runner needs a small change to support test selection, make the change without breaking existing commands.
+
+Recommended organization:
+
+```text
+tests/
+  unit/
+  integration/
+  journeys/
+    account-lifecycle.test.ts
+    successful-transfer.test.ts
+    insufficient-funds.test.ts
+    idempotency-retry.test.ts
+    transaction-history.test.ts
+    concurrent-transfers.test.ts
+    sse-reconnect-replay.test.ts
+    outbox-recovery.test.ts
+    analytics-rebuild.test.ts
+  fixtures/
+  helpers/
+```
+
+Adapt filenames and structure to the existing repository. Do not duplicate helpers or create empty placeholder tests.
+
+### 42. Coverage reporting and quality gates
+
+- Produce a coverage report for unit, integration, and journey tests where supported by Bun.
+- Report statements, branches, functions, and lines separately.
+- Identify uncovered high-risk code paths in shared, analytics, and messaging.
+- Prioritize branch coverage for validation, error handling, retries, idempotency, and recovery logic.
+- Do not inflate coverage with meaningless assertions or tests that only execute code without checking behavior.
+- Do not impose an arbitrary global percentage if it would encourage shallow tests.
+- Set explicit, achievable coverage targets for the identified weak packages after measuring the baseline.
+- Critical financial invariants and failure paths must have direct assertions even if the overall percentage is already high.
+- Keep test reports reproducible and record the exact command and environment used.
+
+### 43. Acceptance criteria
+
+This priority is complete only when:
+
+- A baseline coverage report exists and the weak areas are identified from actual measurements.
+- Unit tests cover important branches in shared, analytics, and messaging.
+- Integration tests exercise real local infrastructure for the boundaries they claim to test.
+- The dedicated `tests/journeys/` suite covers all applicable journeys listed above.
+- Transaction history verifies ownership isolation, ordering, pagination, and correct transaction direction.
+- Successful, rejected, duplicated, and concurrent transfers preserve financial invariants.
+- Outbox/Kafka recovery and duplicate delivery are verified.
+- SSE reconnect and cursor replay are verified.
+- Analytics projections can be rebuilt and reconciled against authoritative data.
+- Tests use isolated deterministic data and cannot accidentally target production or an unknown database.
+- All created connections, consumers, servers, and streams are closed after tests.
+- Unit, integration, journey, typecheck, and lint commands have been executed; actual results are recorded.
+- `AGENT_PROGRESS.md` records completed work, changed files, exact test results, remaining gaps, and the next task.
+- No unrelated architecture rewrite or technology substitution was introduced.
